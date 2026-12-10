@@ -8,7 +8,9 @@ using NzbDrone.Common.Cache;
 using NzbDrone.Common.Http;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Messaging.Commands;
+using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.Tv;
+using NzbDrone.Core.Tv.Events;
 
 namespace NzbDrone.Core.MetadataSource.AniList
 {
@@ -32,10 +34,14 @@ namespace NzbDrone.Core.MetadataSource.AniList
     {
     }
 
-    public class ReviewedAnimeAiringService : IAnimeAiringResolver, IExecute<RefreshAnimeAiringCommand>
+    public class ReviewedAnimeAiringService : IAnimeAiringResolver, IExecute<RefreshAnimeAiringCommand>,
+        IHandle<SeriesAddedEvent>, IHandle<SeriesImportedEvent>, IHandle<SeriesDeletedEvent>,
+        IHandle<SeriesEditedEvent>, IHandle<SeriesBulkEditedEvent>, IHandle<SeriesUpdatedEvent>, IHandle<EpisodeInfoRefreshedEvent>
     {
         private const int MaxMappings = 100;
         private static readonly object RefreshLock = new();
+        private static readonly object SnapshotLock = new();
+        private static long _metadataRevision;
         private readonly IConfigService _config;
         private readonly ISeriesService _series;
         private readonly IEpisodeService _episodes;
@@ -116,8 +122,61 @@ namespace NzbDrone.Core.MetadataSource.AniList
             }
         }
 
+        public void Handle(SeriesAddedEvent message) => InvalidateFor(new[] { message.Series });
+        public void Handle(SeriesImportedEvent message) => InvalidateFor(null);
+        public void Handle(SeriesDeletedEvent message) => InvalidateFor(message.Series);
+        public void Handle(SeriesEditedEvent message) => InvalidateFor(new[] { message.OldSeries, message.Series });
+        public void Handle(SeriesBulkEditedEvent message) => InvalidateFor(message.Series);
+        public void Handle(SeriesUpdatedEvent message) => InvalidateFor(new[] { message.Series });
+        public void Handle(EpisodeInfoRefreshedEvent message) => InvalidateFor(new[] { message.Series });
+
+        // Events are synchronous, but never wait for the network refresh lock.
+        // Any affected identity can invalidate the whole ownership snapshot.
+        private void InvalidateFor(IEnumerable<Series> changed)
+        {
+            lock (SnapshotLock)
+            {
+                var raw = _config.ReviewedAnimeAiringMappings ?? string.Empty;
+                var snapshot = _cache.Find("snapshot");
+
+                try
+                {
+                    var mappings = Parse(raw);
+                    if (changed != null && snapshot?.Configuration == raw &&
+                        !changed.Any(series => mappings.Any(mapping => Claims(series, mapping))))
+                    {
+                        return;
+                    }
+
+                    if (changed != null && snapshot == null && mappings.Count > 0 &&
+                        !changed.Any(series => mappings.Any(mapping => Claims(series, mapping))))
+                    {
+                        return;
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    // A previously valid snapshot must not survive invalid configuration.
+                }
+
+                _metadataRevision++;
+                _cache.Remove("snapshot");
+            }
+        }
+
+        private static bool Claims(Series series, ReviewedAiringMapping mapping) =>
+            series != null && (series.TvdbId == mapping.TvdbId ||
+            series.AniListIds?.Contains(mapping.AniListId) == true ||
+            series.MalIds?.Contains(mapping.MalId) == true);
+
         private void Refresh()
         {
+            long revision;
+            lock (SnapshotLock)
+            {
+                revision = _metadataRevision;
+            }
+
             var raw = _config.ReviewedAnimeAiringMappings ?? string.Empty;
             if (!_config.EnableAnimeAiringIntegration)
             {
@@ -141,8 +200,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
             var inventory = mappings.Count == 0 ? new List<Series>() : _series.GetAllSeries();
             foreach (var mapping in mappings)
             {
-                var owners = inventory.Where(s => s.TvdbId == mapping.TvdbId || s.AniListIds?.Contains(mapping.AniListId) == true ||
-                    s.MalIds?.Contains(mapping.MalId) == true).ToArray();
+                var owners = inventory.Where(s => Claims(s, mapping)).ToArray();
                 if (owners.Length != 1)
                 {
                     continue;
@@ -187,10 +245,14 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 }
             }
 
-            // Do not publish a result for superseded configuration.
-            if (_config.EnableAnimeAiringIntegration && raw == (_config.ReviewedAnimeAiringMappings ?? string.Empty))
+            // An event during retrieval must not resurrect invalidated evidence.
+            lock (SnapshotLock)
             {
-                _cache.Set("snapshot", new Snapshot(raw, entries));
+                if (revision == _metadataRevision && _config.EnableAnimeAiringIntegration &&
+                    raw == (_config.ReviewedAnimeAiringMappings ?? string.Empty))
+                {
+                    _cache.Set("snapshot", new Snapshot(raw, entries));
+                }
             }
         }
 

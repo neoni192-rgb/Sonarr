@@ -12,6 +12,7 @@ using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Releases;
 using NzbDrone.Core.Tv;
+using NzbDrone.Core.Tv.Events;
 
 namespace NzbDrone.Core.Test.MetadataSource
 {
@@ -132,6 +133,60 @@ namespace NzbDrone.Core.Test.MetadataSource
                 FetchedAtUtc = DateTime.UtcNow.AddHours(-3)
             });
             _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().BeNull();
+        }
+
+        [Test]
+        public void new_cross_series_claim_invalidates_previous_evidence_until_revalidated()
+        {
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().NotBeNull();
+            var other = new Series { Id = 11, TvdbId = 21, AniListIds = new HashSet<int> { 40 } };
+            _series.Setup(x => x.GetAllSeries()).Returns(new List<Series> { _owner, other });
+            _service.Handle(new SeriesAddedEvent(other));
+            _service.Resolve(_owner, _episode).Date.Should().BeNull();
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().BeNull();
+
+            _series.Setup(x => x.GetAllSeries()).Returns(new List<Series> { _owner });
+            _service.Handle(new SeriesDeletedEvent(new List<Series> { other }, false, false));
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().NotBeNull();
+        }
+
+        [Test]
+        public void metadata_event_during_refresh_prevents_publication_of_old_inventory()
+        {
+            var other = new Series { Id = 11, TvdbId = 21, MalIds = new HashSet<int> { 30 } };
+            _client.Setup(x => x.GetSchedule(40)).Returns(() =>
+            {
+                _series.Setup(x => x.GetAllSeries()).Returns(new List<Series> { _owner, other });
+                _service.Handle(new SeriesUpdatedEvent(other));
+                return new AniListAiringSchedule(40, 30, 2, "RELEASING",
+                    new Dictionary<int, DateTime> { [1] = DateTime.UtcNow.AddDays(-1) });
+            });
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().BeNull();
+        }
+
+        [Test]
+        public void unrelated_series_update_preserves_evidence()
+        {
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Handle(new SeriesUpdatedEvent(new Series { Id = 11, TvdbId = 21 }));
+            _service.Resolve(_owner, _episode).Date.Should().NotBeNull();
+        }
+
+        [Test]
+        public void episode_refresh_and_bulk_import_invalidate_evidence()
+        {
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Handle(new EpisodeInfoRefreshedEvent(_owner, new List<Episode>(), new List<Episode> { _episode }, new List<Episode>()));
+            _service.Resolve(_owner, _episode).Date.Should().BeNull();
+
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().NotBeNull();
+            _service.Handle(new SeriesImportedEvent(new List<int> { 11 }));
             _service.Resolve(_owner, _episode).Date.Should().BeNull();
         }
 
