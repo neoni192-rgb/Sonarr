@@ -85,6 +85,12 @@ namespace NzbDrone.Core.Configuration
             return _repository.Get(key.ToLower()) != null;
         }
 
+        public bool EnableAnimeAiringIntegration
+        {
+            get { return GetValueBoolean("EnableAnimeAiringIntegration", false); }
+            set { SetValue("EnableAnimeAiringIntegration", value); }
+        }
+
         public bool AutoUnmonitorPreviouslyDownloadedEpisodes
         {
             get { return GetValueBoolean("AutoUnmonitorPreviouslyDownloadedEpisodes"); }
