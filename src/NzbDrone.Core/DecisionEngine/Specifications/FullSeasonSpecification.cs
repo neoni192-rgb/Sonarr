@@ -4,6 +4,7 @@ using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Releases;
+using NzbDrone.Core.Tv;
 
 namespace NzbDrone.Core.DecisionEngine.Specifications
 {
@@ -11,6 +12,7 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
     {
         private readonly IReleaseProfileService _releaseProfileService;
         private readonly Logger _logger;
+        private readonly AnimeAiringOverlay _animeAiring = AnimeAiringOverlay.FromEnvironment();
 
         public FullSeasonSpecification(IReleaseProfileService releaseProfileService, Logger logger)
         {
@@ -27,7 +29,21 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
             {
                 _logger.Debug("Checking if all episodes in full season release have aired. {0}", subject.Release.Title);
 
-                if (subject.Episodes.Any(e => !e.AirDateUtc.HasValue || e.AirDateUtc.Value.After(DateTime.UtcNow.AddHours(24))))
+                var managed = subject.Episodes.Where(e => subject.Series.SeriesType == SeriesTypes.Anime &&
+                    _animeAiring.AppliesTo(subject.Series.TvdbId, e.SeasonNumber)).ToList();
+                if (managed.Count > 0)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var keys = managed.Select(e => new AnimeAiringOverlay.EpisodeKey(
+                        subject.Series.TvdbId, e.TvdbId, e.SeasonNumber, e.EpisodeNumber));
+                    var reason = _animeAiring.RejectReason(keys, now, now, 0);
+                    if (reason != null)
+                    {
+                        return DownloadSpecDecision.Reject(DownloadRejectionReason.FullSeasonNotAired, reason);
+                    }
+                }
+
+                if (subject.Episodes.Except(managed).Any(e => !e.AirDateUtc.HasValue || e.AirDateUtc.Value.After(DateTime.UtcNow.AddHours(24))))
                 {
                     _logger.Debug("Full season release {0} rejected. All episodes haven't aired yet.", subject.Release.Title);
                     return DownloadSpecDecision.Reject(DownloadRejectionReason.FullSeasonNotAired, "Full season release rejected. All episodes haven't aired yet.");

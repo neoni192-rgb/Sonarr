@@ -1,8 +1,10 @@
+using System;
 using System.Linq;
 using NLog;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Releases;
+using NzbDrone.Core.Tv;
 
 namespace NzbDrone.Core.DecisionEngine.Specifications
 {
@@ -11,6 +13,7 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
         private readonly Logger _logger;
         private readonly IReleaseProfileService _releaseProfileService;
         private readonly ITermMatcherService _termMatcherService;
+        private readonly AnimeAiringOverlay _animeAiring = AnimeAiringOverlay.FromEnvironment();
 
         public AirDateSpecification(ITermMatcherService termMatcherService, IReleaseProfileService releaseProfileService, Logger logger)
         {
@@ -27,6 +30,25 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
             _logger.Debug("Checking if release meets air date restrictions: {0}", subject);
 
             var releaseProfiles = _releaseProfileService.EnabledForTags(subject.Series.Tags, subject.Release.IndexerId);
+
+            var managed = subject.Episodes.Where(e => subject.Series.SeriesType == SeriesTypes.Anime &&
+                _animeAiring.AppliesTo(subject.Series.TvdbId, e.SeasonNumber)).ToList();
+            if (managed.Count > 0)
+            {
+                var grace = releaseProfiles.Where(p => p.AirDateRestriction)
+                    .Select(p => p.AirDateGracePeriod).DefaultIfEmpty(0).Max();
+                var keys = managed.Select(e => new AnimeAiringOverlay.EpisodeKey(
+                    subject.Series.TvdbId, e.TvdbId, e.SeasonNumber, e.EpisodeNumber));
+                var reason = _animeAiring.RejectReason(
+                    keys,
+                    DateTimeOffset.UtcNow,
+                    new DateTimeOffset(DateTime.SpecifyKind(subject.Release.PublishDate, DateTimeKind.Utc)),
+                    grace);
+                if (reason != null)
+                {
+                    return DownloadSpecDecision.Reject(DownloadRejectionReason.BeforeAirDate, reason);
+                }
+            }
 
             if (releaseProfiles.Empty())
             {
@@ -48,7 +70,7 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
             var releaseDate = subject.Release.PublishDate;
             var gracePeriod = bestProfile.AirDateGracePeriod;
 
-            foreach (var episode in subject.Episodes)
+            foreach (var episode in subject.Episodes.Except(managed))
             {
                 var airDate = episode.AirDateUtc;
 
