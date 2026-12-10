@@ -85,6 +85,12 @@ namespace NzbDrone.Core.Configuration
             return _repository.Get(key.ToLower()) != null;
         }
 
+        public string ReviewedAnimeAiringMappings
+        {
+            get { return GetValue("ReviewedAnimeAiringMappings", string.Empty); }
+            set { SetValue("ReviewedAnimeAiringMappings", value); }
+        }
+
         public bool EnableAnimeAiringIntegration
         {
             get { return GetValueBoolean("EnableAnimeAiringIntegration", false); }

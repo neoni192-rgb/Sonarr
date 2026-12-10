@@ -15,6 +15,7 @@ namespace NzbDrone.Core.Configuration
         bool IsDefined(string key);
 
         bool EnableAnimeAiringIntegration { get; set; }
+        string ReviewedAnimeAiringMappings { get; set; }
 
         // Download Client
         string DownloadClientWorkingFolders { get; set; }

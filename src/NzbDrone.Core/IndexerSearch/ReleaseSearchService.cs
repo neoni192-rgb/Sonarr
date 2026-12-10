@@ -11,6 +11,7 @@ using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch.Definitions;
+using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Parser;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Tv;
@@ -33,12 +34,14 @@ namespace NzbDrone.Core.IndexerSearch
         private readonly IEpisodeService _episodeService;
         private readonly IMakeDownloadDecision _makeDownloadDecision;
         private readonly Logger _logger;
+        private readonly IAnimeAiringResolver _animeAiring;
 
         public ReleaseSearchService(IIndexerFactory indexerFactory,
                                 ISceneMappingService sceneMapping,
                                 ISeriesService seriesService,
                                 IEpisodeService episodeService,
                                 IMakeDownloadDecision makeDownloadDecision,
+                                IAnimeAiringResolver animeAiring,
                                 Logger logger)
         {
             _indexerFactory = indexerFactory;
@@ -46,6 +49,7 @@ namespace NzbDrone.Core.IndexerSearch
             _seriesService = seriesService;
             _episodeService = episodeService;
             _makeDownloadDecision = makeDownloadDecision;
+            _animeAiring = animeAiring;
             _logger = logger;
         }
 
@@ -415,14 +419,14 @@ namespace NzbDrone.Core.IndexerSearch
             // and Ensure episode has an airdate and has already aired
             var episodesToSearch = episodes
                 .Where(ep => interactiveSearch || !monitoredOnly || ep.Monitored)
-                .Where(ep => ep.AirDateUtc.HasValue && ep.AirDateUtc.Value.Before(DateTime.UtcNow))
+                .Where(ep => _animeAiring.Resolve(series, ep).OrNative(ep) is DateTime date && date.Before(DateTime.UtcNow))
                 .ToList();
 
             var seasonEpisodes = episodes.Select(e => e.SeasonNumber).Distinct()
                 .SelectMany(seasonNumber => _episodeService.GetEpisodesBySeason(series.Id, seasonNumber))
                 .ToList();
 
-            var allEpisodesAiredOrAiringSoon = seasonEpisodes.All(ep => ep.AirDateUtc.HasValue && !ep.AirDateUtc.Value.After(DateTime.UtcNow.AddHours(24)));
+            var allEpisodesAiredOrAiringSoon = seasonEpisodes.All(ep => _animeAiring.Resolve(series, ep).OrNative(ep) is DateTime date && !date.After(DateTime.UtcNow.AddHours(24)));
 
             var seasonMappings = GetSceneSeasonMappings(series, episodesToSearch);
 

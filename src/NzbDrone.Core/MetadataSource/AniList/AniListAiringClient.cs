@@ -12,7 +12,10 @@ using NzbDrone.Core.ImportLists.AniList;
 
 namespace NzbDrone.Core.MetadataSource.AniList
 {
-    public sealed record AniListAiringSchedule(int Id, int? MalId, int? EpisodeCount, string Status, IReadOnlyDictionary<int, DateTime> Dates);
+    public sealed record AniListAiringSchedule(int Id, int? MalId, int? EpisodeCount, string Status, IReadOnlyDictionary<int, DateTime> Dates)
+    {
+        public DateTime FetchedAtUtc { get; init; } = DateTime.UtcNow;
+    }
 
     public interface IAniListAiringClient
     {
@@ -52,6 +55,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
 
         private AniListAiringSchedule Fetch(int id)
         {
+            var fetchedAt = DateTime.UtcNow;
             var dates = new Dictionary<int, DateTime>();
             (int? Mal, int? Count, string Status)? identity = null;
             for (var page = 1; page <= MaxPages; page++)
@@ -144,7 +148,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
 
                     if (!hasNext)
                     {
-                        return new AniListAiringSchedule(id, current.Mal, current.Count, current.Status, new ReadOnlyDictionary<int, DateTime>(dates));
+                        return new AniListAiringSchedule(id, current.Mal, current.Count, current.Status, new ReadOnlyDictionary<int, DateTime>(dates)) { FetchedAtUtc = fetchedAt };
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentOutOfRangeException)
