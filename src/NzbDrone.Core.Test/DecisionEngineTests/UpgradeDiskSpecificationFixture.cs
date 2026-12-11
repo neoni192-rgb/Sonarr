@@ -125,6 +125,92 @@ namespace NzbDrone.Core.Test.DecisionEngineTests
             _secondFile.Quality = new QualityModel(Quality.SDTV);
         }
 
+        private void GivenCodecScoreScenario(SeriesTypes seriesType)
+        {
+            var av1 = new CustomFormat("AV1") { Id = 200 };
+            GivenProfile(new QualityProfile
+            {
+                Cutoff = Quality.WEBDL1080p.Id,
+                CutoffFormatScore = 200,
+                Items = Qualities.QualityFixture.GetDefaultQualities(),
+                UpgradeAllowed = true
+            });
+            _parseResultSingle.Series.SeriesType = seriesType;
+            _parseResultMulti.Series.SeriesType = seriesType;
+            _parseResultSingle.Series.QualityProfile.Value.FormatItems = new List<ProfileFormatItem>
+            {
+                new ProfileFormatItem { Format = av1, Score = 200 }
+            };
+            GivenFileQuality(new QualityModel(Quality.WEBDL1080p, new Revision(version: 1)));
+            GivenNewQuality(new QualityModel(Quality.WEBDL1080p, new Revision(version: 2)));
+            GivenOldCustomFormats(new List<CustomFormat> { av1 });
+            GivenNewCustomFormats(new List<CustomFormat>());
+        }
+
+        [Test]
+        public void should_reject_anime_revision_upgrade_with_lower_format_score()
+        {
+            GivenCodecScoreScenario(SeriesTypes.Anime);
+
+            var decision = Subject.IsSatisfiedBy(_parseResultSingle, new());
+
+            decision.Accepted.Should().BeFalse();
+            decision.Reason.Should().Be(DownloadRejectionReason.DiskCustomFormatScore);
+        }
+
+        [Test]
+        public void should_preserve_standard_series_revision_preference()
+        {
+            GivenCodecScoreScenario(SeriesTypes.Standard);
+
+            Subject.IsSatisfiedBy(_parseResultSingle, new()).Accepted.Should().BeTrue();
+        }
+
+        [Test]
+        public void should_allow_anime_revision_upgrade_with_equal_format_score()
+        {
+            GivenCodecScoreScenario(SeriesTypes.Anime);
+            GivenNewCustomFormats(new List<CustomFormat> { new CustomFormat("AV1") { Id = 200 } });
+
+            Subject.IsSatisfiedBy(_parseResultSingle, new()).Accepted.Should().BeTrue();
+        }
+
+        [Test]
+        public void should_allow_anime_missing_episode_without_existing_format_score()
+        {
+            GivenCodecScoreScenario(SeriesTypes.Anime);
+            _parseResultSingle.Episodes.ForEach(e => e.EpisodeFileId = 0);
+
+            Subject.IsSatisfiedBy(_parseResultSingle, new()).Accepted.Should().BeTrue();
+        }
+
+        [TestCase(SeasonPackUpgradeType.Any, false, false)]
+        [TestCase(SeasonPackUpgradeType.Any, true, true)]
+        [TestCase(SeasonPackUpgradeType.All, true, false)]
+        [TestCase(SeasonPackUpgradeType.Threshold, true, false)]
+        public void should_not_count_anime_format_downgrades_as_pack_upgrades(SeasonPackUpgradeType mode, bool hasMissing, bool accepted)
+        {
+            GivenCodecScoreScenario(SeriesTypes.Anime);
+            Mocker.GetMock<IConfigService>()
+                .SetupGet(s => s.SeasonPackUpgrade)
+                .Returns(mode);
+            Mocker.GetMock<IConfigService>()
+                .SetupGet(s => s.SeasonPackUpgradeThreshold)
+                .Returns(75);
+            _parseResultMulti.ParsedEpisodeInfo.FullSeason = true;
+            _parseResultMulti.Episodes = new List<Episode>
+            {
+                new Episode { EpisodeFileId = 1, EpisodeFile = _firstFile },
+                new Episode { EpisodeFileId = 2, EpisodeFile = _secondFile }
+            };
+            if (hasMissing)
+            {
+                _parseResultMulti.Episodes.Add(new Episode());
+            }
+
+            Subject.IsSatisfiedBy(_parseResultMulti, new()).Accepted.Should().Be(accepted);
+        }
+
         [Test]
         public void should_return_true_if_episode_has_no_existing_file()
         {
