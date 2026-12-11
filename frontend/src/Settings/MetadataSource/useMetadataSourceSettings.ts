@@ -30,14 +30,14 @@ export const useManageMetadataSourceSettings = () => {
 };
 
 export const useSaveMetadataSourceSettings = (onSuccess?: () => void) => {
-  const { save, isSaving, saveError } =
-    useSaveSettings<Pick<MetadataSourceSettingsModel, 'preferredMetadataLanguage'>>(
-      PATH,
-      onSuccess
-    );
+  const { save, isSaving, saveError } = useSaveSettings<
+    Pick<MetadataSourceSettingsModel, 'preferredMetadataLanguage'>
+  >(PATH, onSuccess);
 
   const saveSettings = useCallback(
-    (changes: Pick<MetadataSourceSettingsModel, 'preferredMetadataLanguage'>) => {
+    (
+      changes: Pick<MetadataSourceSettingsModel, 'preferredMetadataLanguage'>
+    ) => {
       save(changes);
     },
     [save]
