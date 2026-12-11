@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.DecisionEngine.Specifications;
+using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Tv;
 using NzbDrone.SignalR;
 using Sonarr.Api.V5.Episodes;
@@ -15,13 +16,17 @@ namespace Sonarr.Api.V5.Wanted;
 [V5ApiController("wanted/missing")]
 public class MissingController : EpisodeControllerWithSignalR
 {
+    private readonly IAnimeAiringQueries _airingQueries;
+
     public MissingController(IEpisodeService episodeService,
                          ISeriesService seriesService,
                          IUpgradableSpecification upgradableSpecification,
                          ICustomFormatCalculationService formatCalculator,
+                         IAnimeAiringQueries airingQueries,
                          IBroadcastSignalRMessage signalRBroadcaster)
         : base(episodeService, seriesService, upgradableSpecification, formatCalculator, signalRBroadcaster)
     {
+        _airingQueries = airingQueries;
     }
 
     [HttpGet]
@@ -74,7 +79,7 @@ public class MissingController : EpisodeControllerWithSignalR
         var includeSeries = includeSubresources.Contains(MissingSubresource.Series);
         var includeImages = includeSubresources.Contains(MissingSubresource.Images);
 
-        var resource = pagingSpec.ApplyToPage(spec => _episodeService.EpisodesWithoutFiles(spec, includeSpecials, seriesTags), v => MapToResource(v, includeSeries, false, includeImages));
+        var resource = pagingSpec.ApplyToPage(spec => _airingQueries.Wanted(spec, includeSpecials, seriesTags), v => MapToResource(v, includeSeries, false, includeImages));
 
         return TypedResults.Ok(resource);
     }

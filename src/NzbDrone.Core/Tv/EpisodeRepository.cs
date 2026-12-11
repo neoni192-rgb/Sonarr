@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
+using System.Text.Json;
 using Dapper;
 using NLog;
 using NzbDrone.Core.Datastore;
@@ -23,6 +24,7 @@ namespace NzbDrone.Core.Tv
         List<Episode> GetEpisodeByFileId(int fileId);
         List<Episode> EpisodesWithFiles(int seriesId);
         PagingSpec<Episode> EpisodesWithoutFiles(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags = null);
+        PagingSpec<Episode> EpisodesWithoutFilesUsingAiringDates(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags, IReadOnlyDictionary<int, DateTime?> airingDates);
         PagingSpec<Episode> EpisodesWhereCutoffUnmet(PagingSpec<Episode> pagingSpec, List<QualitiesBelowCutoff> qualitiesBelowCutoff, bool includeSpecials, HashSet<int> seriesTags = null, List<int> quality = null);
         List<Episode> FindEpisodesBySceneNumbering(int seriesId, int seasonNumber, int episodeNumber);
         List<Episode> FindEpisodesBySceneNumbering(int seriesId, int sceneAbsoluteEpisodeNumber);
@@ -111,6 +113,11 @@ namespace NzbDrone.Core.Tv
 
         public PagingSpec<Episode> EpisodesWithoutFiles(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags = null)
         {
+            return EpisodesWithoutFilesUsingAiringDates(pagingSpec, includeSpecials, seriesTags, null);
+        }
+
+        public PagingSpec<Episode> EpisodesWithoutFilesUsingAiringDates(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags, IReadOnlyDictionary<int, DateTime?> airingDates)
+        {
             var currentTime = DateTime.UtcNow;
             var startingSeasonNumber = 1;
 
@@ -119,8 +126,23 @@ namespace NzbDrone.Core.Tv
                 startingSeasonNumber = 0;
             }
 
-            pagingSpec.Records = GetPagedRecords(EpisodesWithoutFilesBuilder(currentTime, startingSeasonNumber, seriesTags), pagingSpec, PagedQuery);
-            pagingSpec.TotalRecords = GetPagedRecordCount(EpisodesWithoutFilesBuilder(currentTime, startingSeasonNumber, seriesTags).SelectCountDistinct<Episode>(x => x.Id), pagingSpec);
+            var dates = airingDates is { Count: > 0 } ? JsonSerializer.Serialize(airingDates) : null;
+            var builder = EpisodesWithoutFilesBuilder(currentTime, startingSeasonNumber, seriesTags, dates, out var dateExpression);
+            var sortsByAirDate = string.Equals(pagingSpec.SortKey, "episodes.airDateUtc", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(pagingSpec.SortKey, "airDateUtc", StringComparison.OrdinalIgnoreCase);
+            var sortExpression = dates != null && sortsByAirDate
+                ? (_database.DatabaseType == DatabaseType.PostgreSQL ? dateExpression : $"julianday({dateExpression})")
+                : null;
+            pagingSpec.Records = GetPagedRecords(builder, pagingSpec, PagedQuery, sortExpression);
+            pagingSpec.TotalRecords = GetPagedRecordCount(EpisodesWithoutFilesBuilder(currentTime, startingSeasonNumber, seriesTags, dates, out _).SelectCountDistinct<Episode>(x => x.Id), pagingSpec);
+
+            if (dates != null)
+            {
+                pagingSpec.Records = pagingSpec.Records.Select(episode =>
+                    airingDates.TryGetValue(episode.Id, out var date) && date.HasValue
+                        ? episode.WithCalendarAirDate(date.Value)
+                        : episode).ToList();
+            }
 
             return pagingSpec;
         }
@@ -287,13 +309,27 @@ namespace NzbDrone.Core.Tv
             ModelUpdated(episode, true);
         }
 
-        private SqlBuilder EpisodesWithoutFilesBuilder(DateTime currentTime, int startingSeasonNumber, HashSet<int> seriesTags)
+        private SqlBuilder EpisodesWithoutFilesBuilder(DateTime currentTime, int startingSeasonNumber, HashSet<int> seriesTags, string airingDates, out string dateExpression)
         {
             var builder = Builder()
                 .Join<Episode, Series>((l, r) => l.SeriesId == r.Id)
                 .Where<Episode>(f => f.EpisodeFileId == 0)
-                .Where<Episode>(f => f.SeasonNumber >= startingSeasonNumber)
-                .Where(BuildAirDateUtcCutoffWhereClause(currentTime));
+                .Where<Episode>(f => f.SeasonNumber >= startingSeasonNumber);
+
+            dateExpression = "\"Episodes\".\"AirDateUtc\"";
+            if (airingDates != null)
+            {
+                // A single bound JSON parameter avoids per-episode SQL parameters.
+                // A present key with a null date deliberately suppresses native fallback.
+                var postgres = _database.DatabaseType == DatabaseType.PostgreSQL;
+                var source = postgres ? "jsonb_each_text(CAST(@snxAiringDates AS jsonb))" : "json_each(@snxAiringDates)";
+                builder.LeftJoin($"{source} AS \"snxAiring\" ON CAST(\"snxAiring\".\"key\" AS integer) = \"Episodes\".\"Id\"",
+                    new { snxAiringDates = airingDates });
+                var value = postgres ? "CAST(\"snxAiring\".\"value\" AS timestamptz)" : "\"snxAiring\".\"value\"";
+                dateExpression = $"CASE WHEN \"snxAiring\".\"key\" IS NULL THEN {dateExpression} ELSE {value} END";
+            }
+
+            builder.Where(BuildAirDateUtcCutoffWhereClause(currentTime, dateExpression));
 
             if (seriesTags is { Count: > 0 })
             {
@@ -303,15 +339,17 @@ namespace NzbDrone.Core.Tv
             return builder;
         }
 
-        private string BuildAirDateUtcCutoffWhereClause(DateTime currentTime)
+        private string BuildAirDateUtcCutoffWhereClause(DateTime currentTime, string dateExpression = "\"Episodes\".\"AirDateUtc\"")
         {
             if (_database.DatabaseType == DatabaseType.PostgreSQL)
             {
-                return string.Format("\"Episodes\".\"AirDateUtc\" + make_interval(mins => \"Series\".\"Runtime\") <= '{0}'",
+                return string.Format("{0} + make_interval(mins => \"Series\".\"Runtime\") <= '{1}'",
+                                     dateExpression,
                                      currentTime.ToString("yyyy-MM-dd HH:mm:ss"));
             }
 
-            return string.Format("datetime(strftime('%s', \"Episodes\".\"AirDateUtc\") + \"Series\".\"Runtime\" * 60,  'unixepoch') <= '{0}'",
+            return string.Format("datetime(strftime('%s', {0}) + \"Series\".\"Runtime\" * 60,  'unixepoch') <= '{1}'",
+                                 dateExpression,
                                  currentTime.ToString("yyyy-MM-dd HH:mm:ss"));
         }
 

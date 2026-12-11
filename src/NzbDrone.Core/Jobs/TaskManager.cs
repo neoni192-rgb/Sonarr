@@ -119,6 +119,13 @@ namespace NzbDrone.Core.Jobs
 
                     new ScheduledTask
                     {
+                        Interval = 30,
+                        TypeName = typeof(AnimeAiringRecoveryCommand).FullName,
+                        Priority = CommandPriority.Low
+                    },
+
+                    new ScheduledTask
+                    {
                         Interval = 24 * 60,
                         TypeName = typeof(HousekeepingCommand).FullName
                     },

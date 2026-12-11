@@ -197,6 +197,44 @@ namespace NzbDrone.Core.Test.TvTests.EpisodeRepositoryTests
         }
 
         [Test]
+        public void reviewed_dates_apply_before_paging_and_preserve_native_records()
+        {
+            var existing = Subject.GetEpisodes(_monitoredSeries.Id).Where(e => e.SeasonNumber > 0).ToList();
+            var future = existing.Single(e => e.AirDateUtc > DateTime.UtcNow);
+            var old = existing.Where(e => e.AirDateUtc < DateTime.UtcNow).ToList();
+            var earlier = DateTime.UtcNow.AddDays(-10);
+            var dates = new Dictionary<int, DateTime?>
+            {
+                [future.Id] = earlier,
+                [old[0].Id] = null,
+                [old[1].Id] = DateTime.UtcNow.AddDays(10)
+            };
+
+            _pagingSpec.SortKey = "episodes.airDateUtc";
+            _pagingSpec.PageSize = 1;
+            var first = Subject.EpisodesWithoutFilesUsingAiringDates(_pagingSpec, false, null, dates);
+            first.TotalRecords.Should().Be(3);
+            first.Records.Single().Id.Should().Be(future.Id);
+            first.Records.Single().AirDateUtc.Should().Be(earlier);
+            Subject.Get(future.Id).AirDateUtc.Should().Be(future.AirDateUtc);
+
+            _pagingSpec.Page = 2;
+            var second = Subject.EpisodesWithoutFilesUsingAiringDates(_pagingSpec, false, null, dates);
+            second.TotalRecords.Should().Be(3);
+            second.Records.Single().SeriesId.Should().Be(_unmonitoredSeries.Id);
+        }
+
+        [Test]
+        public void reviewed_dates_preserve_tag_and_runtime_filters()
+        {
+            var future = Subject.GetEpisodes(_monitoredSeries.Id).Single(e => e.AirDateUtc > DateTime.UtcNow);
+            var dates = new Dictionary<int, DateTime?> { [future.Id] = DateTime.UtcNow.AddMinutes(-5) };
+            var result = Subject.EpisodesWithoutFilesUsingAiringDates(_pagingSpec, false, new HashSet<int> { 10 }, dates);
+            result.Records.Should().NotContain(e => e.Id == future.Id);
+            result.Records.Should().OnlyContain(e => e.SeriesId == _monitoredSeries.Id);
+        }
+
+        [Test]
         public void should_ignore_empty_tag_list()
         {
             GivenMonitoredFilterExpression();

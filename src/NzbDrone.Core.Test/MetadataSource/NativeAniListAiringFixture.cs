@@ -31,7 +31,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             _client = new AniListAiringClient(_http.Object, _cache);
         }
 
-        private static string Page(string nodes, bool next = false, int id = 40, int mal = 30, int count = 2)
+        private static string Page(string nodes, bool next = false, int id = 40, int mal = 30, int count = 2, string format = "TV")
         {
             using var document = JsonDocument.Parse(nodes);
             return JsonSerializer.Serialize(new
@@ -43,6 +43,7 @@ namespace NzbDrone.Core.Test.MetadataSource
                         id,
                         idMal = mal,
                         type = "ANIME",
+                        format,
                         status = "RELEASING",
                         episodes = count,
                         airingSchedule = new
@@ -75,6 +76,7 @@ namespace NzbDrone.Core.Test.MetadataSource
                 .Returns(Response(Page("[{\"episode\":2,\"airingAt\":1797379200}]")));
             var result = _client.GetSchedule(40);
             result.Dates.Count.Should().Be(2);
+            result.Format.Should().Be("TV");
             result.Dates[1].Kind.Should().Be(DateTimeKind.Utc);
             _client.GetSchedule(40).Should().BeSameAs(result);
             _http.Verify(x => x.Post(It.Is<HttpRequest>(r => r.RateLimit == TimeSpan.FromSeconds(2.2))), Times.Exactly(2));
@@ -101,6 +103,15 @@ namespace NzbDrone.Core.Test.MetadataSource
             Assert.Throws<InvalidDataException>(() => _client.GetSchedule(40));
             _client.GetSchedule(40).Dates.Count.Should().Be(1);
             _http.Verify(x => x.Post(It.IsAny<HttpRequest>()), Times.Exactly(3));
+        }
+
+        [Test]
+        public void rejects_format_change_across_pages()
+        {
+            _http.SetupSequence(x => x.Post(It.IsAny<HttpRequest>()))
+                .Returns(Response(Page("[{\"episode\":1,\"airingAt\":1796774400}]", true)))
+                .Returns(Response(Page("[{\"episode\":2,\"airingAt\":1797379200}]", format: "ONA")));
+            Assert.Throws<InvalidDataException>(() => _client.GetSchedule(40));
         }
 
         [Test]

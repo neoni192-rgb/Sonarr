@@ -15,6 +15,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
     public sealed record AniListAiringSchedule(int Id, int? MalId, int? EpisodeCount, string Status, IReadOnlyDictionary<int, DateTime> Dates)
     {
         public DateTime FetchedAtUtc { get; init; } = DateTime.UtcNow;
+        public string Format { get; init; }
     }
 
     public interface IAniListAiringClient
@@ -57,7 +58,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
         {
             var fetchedAt = DateTime.UtcNow;
             var dates = new Dictionary<int, DateTime>();
-            (int? Mal, int? Count, string Status)? identity = null;
+            (int? Mal, int? Count, string Status, string Format)? identity = null;
             for (var page = 1; page <= MaxPages; page++)
             {
                 if (_cooldown.Find("retry") > DateTimeOffset.UtcNow)
@@ -120,7 +121,8 @@ namespace NzbDrone.Core.MetadataSource.AniList
 
                     var current = (Mal: ReadNullablePositive(media.GetProperty("idMal")),
                         Count: ReadNullablePositive(media.GetProperty("episodes")),
-                        Status: media.GetProperty("status").GetString());
+                        Status: media.GetProperty("status").GetString(),
+                        Format: media.TryGetProperty("format", out var format) ? format.GetString() : null);
                     if (current.Status is not ("RELEASING" or "FINISHED") || (identity.HasValue && identity.Value != current))
                     {
                         throw new InvalidDataException("AniList media status or page identity changed");
@@ -148,7 +150,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
 
                     if (!hasNext)
                     {
-                        return new AniListAiringSchedule(id, current.Mal, current.Count, current.Status, new ReadOnlyDictionary<int, DateTime>(dates)) { FetchedAtUtc = fetchedAt };
+                        return new AniListAiringSchedule(id, current.Mal, current.Count, current.Status, new ReadOnlyDictionary<int, DateTime>(dates)) { FetchedAtUtc = fetchedAt, Format = current.Format };
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentOutOfRangeException)

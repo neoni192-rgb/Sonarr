@@ -7,6 +7,10 @@ import {
 
 export interface MetadataSourceSettingsModel {
   preferredMetadataLanguage: number;
+  enableAnimeAiringIntegration: boolean;
+  enableAnimeAiringRecoverySearch: boolean;
+  automaticAnimeAiringTvdbIds: string;
+  reviewedAnimeAiringMappings: string;
 }
 
 const PATH = '/settings/metadata';
@@ -26,15 +30,17 @@ export const useManageMetadataSourceSettings = () => {
 };
 
 export const useSaveMetadataSourceSettings = (onSuccess?: () => void) => {
-  const { data } = useSettings<MetadataSourceSettingsModel>(PATH);
   const { save, isSaving, saveError } =
-    useSaveSettings<MetadataSourceSettingsModel>(PATH, onSuccess);
+    useSaveSettings<Pick<MetadataSourceSettingsModel, 'preferredMetadataLanguage'>>(
+      PATH,
+      onSuccess
+    );
 
   const saveSettings = useCallback(
-    (changes: Partial<MetadataSourceSettingsModel>) => {
-      save({ ...data, ...changes });
+    (changes: Pick<MetadataSourceSettingsModel, 'preferredMetadataLanguage'>) => {
+      save(changes);
     },
-    [data, save]
+    [save]
   );
 
   return { saveSettings, isSaving, saveError };

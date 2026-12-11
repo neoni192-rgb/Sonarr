@@ -58,6 +58,7 @@ namespace NzbDrone.Core.ImportLists.AniList
                     id
                     idMal
                     type
+                    format
                     status
                     episodes
                     airingSchedule(page: $page, perPage: 50) {

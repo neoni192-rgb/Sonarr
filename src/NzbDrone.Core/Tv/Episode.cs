@@ -48,6 +48,14 @@ namespace NzbDrone.Core.Tv
         public bool HasFile => EpisodeFileId > 0;
         public bool AbsoluteEpisodeNumberAdded { get; set; }
 
+        internal Episode WithCalendarAirDate(DateTime date)
+        {
+            var copy = (Episode)MemberwiseClone();
+            copy.AirDateUtc = date;
+            copy.AirDate = date.ToString(AIR_DATE_FORMAT, System.Globalization.CultureInfo.InvariantCulture);
+            return copy;
+        }
+
         public override string ToString()
         {
             return string.Format("[{0}]{1}", Id, Title.NullSafe());
