@@ -1241,7 +1241,7 @@
     "IndexerSettingsRejectBlocklistedTorrentHashes": "Odrzucaj hashe torrentów z czarnej listy podczas pobierania",
     "IndexerSettingsRejectBlocklistedTorrentHashesHelpText": "Jeśli torrent jest zablokowany na podstawie hasha, w przypadku niektórych indekserów może nie zostać prawidłowo odrzucony podczas RSS/wyszukiwania. Włączenie tej opcji pozwoli odrzucić go po pobraniu torrenta, ale przed wysłaniem do klienta.",
     "IndexerSettingsRejectTorrentFilesWithBlockedExtensions": "Odrzucaj pliki torrent z zablokowanymi rozszerzeniami",
-    "IndexerSettingsRejectTorrentFilesWithBlockedExtensionsHelpText": "Stosuj również ustawienie „Nieudane pobierania” podczas pobierania plików torrent. Spowoduje to odrzucenie torrentów zawierających zablokowane rozszerzenie, nawet jeśli zawierają prawidłowy plik multimedialny.",
+    "IndexerSettingsRejectTorrentFilesWithBlockedExtensionsHelpText": "Stosuj ustawienie „Nieudane pobierania” przed przekazaniem torrenta klientowi. Jeśli wybrano typy plików, wymagana jest czytelna lista zawartości: wydania dostępne tylko przez magnet, przekierowania do magnetów oraz nieczytelne listy są odrzucane. Torrenty z zablokowanymi rozszerzeniami są odrzucane nawet wtedy, gdy zawierają prawidłowy plik multimedialny.",
     "IndexerSettingsRssUrl": "URL RSS",
     "IndexerSettingsRssUrlHelpText": "Wprowadź URL kanału RSS zgodnego z {indexer}",
     "IndexerSettingsSeasonPackSeedGoal": "Cel seedowania dla paczek sezonu",

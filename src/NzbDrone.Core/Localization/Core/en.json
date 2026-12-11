@@ -1241,7 +1241,7 @@
   "IndexerSettingsRejectBlocklistedTorrentHashes": "Reject Blocklisted Torrent Hashes While Grabbing",
   "IndexerSettingsRejectBlocklistedTorrentHashesHelpText": "If a torrent is blocked by hash it may not properly be rejected during RSS/Search for some indexers, enabling this will allow it to be rejected after the torrent is grabbed, but before it is sent to the client.",
   "IndexerSettingsRejectTorrentFilesWithBlockedExtensions": "Reject Torrent Files with Blocked Extensions",
-  "IndexerSettingsRejectTorrentFilesWithBlockedExtensionsHelpText": "Also apply 'Fail Downloads' setting when grabbing torrent files. This will reject torrents that contain any blocked extension regardless of a valid media file being present.",
+  "IndexerSettingsRejectTorrentFilesWithBlockedExtensionsHelpText": "Apply 'Fail Downloads' before handing a torrent to the download client. When file types are selected, a readable torrent file list is required: magnet-only releases, magnet redirects and unreadable file lists are rejected. Torrents containing blocked extensions are rejected even if a valid media file is present.",
   "IndexerSettingsRssUrl": "RSS URL",
   "IndexerSettingsRssUrlHelpText": "Enter to URL to an {indexer} compatible RSS feed",
   "IndexerSettingsSeasonPackSeedGoal": "Seeding Goal for Season Packs",
