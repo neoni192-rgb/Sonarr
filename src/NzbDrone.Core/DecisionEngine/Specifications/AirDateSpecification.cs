@@ -5,6 +5,7 @@ using NzbDrone.Common.Extensions;
 using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Releases;
+using NzbDrone.Core.Tv;
 
 namespace NzbDrone.Core.DecisionEngine.Specifications
 {
@@ -45,6 +46,14 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
                 {
                     return DownloadSpecDecision.Reject(DownloadRejectionReason.BeforeAirDate, "Reviewed AniList airing date unavailable or release too early");
                 }
+            }
+
+            // Regular anime without any confirmed UTC date must not bypass the gate
+            // simply because no air-date release profile applies.
+            if (subject.Series.SeriesType == SeriesTypes.Anime &&
+                resolved.Any(r => !r.Airing.Managed && r.Episode.SeasonNumber > 0 && !r.Episode.AirDateUtc.HasValue))
+            {
+                return DownloadSpecDecision.Reject(DownloadRejectionReason.BeforeAirDate, "Anime episode has no confirmed air date");
             }
 
             if (releaseProfiles.Empty())
