@@ -1,0 +1,51 @@
+name: SNX RC1 isolated Windows pilot
+on:
+  push:
+    branches:
+      - qa/snx-rc1-windows-pilot
+permissions:
+  actions: read
+  contents: read
+jobs:
+  pilot:
+    if: github.repository == 'neoni192-rgb/Sonarr'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout test harness only
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download exact archived builds and verify SHA256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lab = Join-Path $env:RUNNER_TEMP 'snx-rc1-windows-pilot'
+          New-Item -ItemType Directory -Path $lab -ErrorAction Stop | Out-Null
+          $inputs = @(
+            @{ id=16609864638; name='previous-backend'; sha='5f857e49e6ff1dbdce04a8b7c1da9639063160479eba1bdbdbeab37a1a7d9dfa'; dest='previous' },
+            @{ id=16609959301; name='previous-ui'; sha='23f828907a48ac75e7fc9a15d80d0f7921ecb703dc2183e5c38d28e6c67c9448'; dest='previous/win-x64/net10.0/Sonarr/UI' },
+            @{ id=16612833031; name='current-backend'; sha='38567ca1d9e253433370f643f1512014f19dbfc8d7020d4b3486b31e29edeacd'; dest='current' },
+            @{ id=16612564497; name='current-ui'; sha='0a2093dac54a1382731809524da860cbfe90b8e507d2215573a64fc1f29a1631'; dest='current/win-x64/net10.0/Sonarr/UI' }
+          )
+          foreach ($item in $inputs) {
+            $zip=Join-Path $lab ($item.name+'.zip')
+            $url="https://api.github.com/repos/neoni192-rgb/Sonarr/actions/artifacts/$($item.id)/zip"
+            & curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o $zip $url
+            if ($LASTEXITCODE -ne 0) {throw "Artifact download failed: $($item.id)"}
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $item.sha) {throw "Artifact SHA256 mismatch: $($item.id)"}
+            Write-Host "SHA256 PASS $($item.name) $($item.id)"
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $lab $item.dest)
+          }
+      - name: Run isolated update and rollback pilot
+        shell: pwsh
+        run: ./qa/snx-rc1-windows-pilot.ps1
+      - name: Preserve non-secret evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: snx-rc1-windows-pilot-evidence
+          path: ${{ runner.temp }}/snx-rc1-windows-pilot/pilot-evidence.json
+          if-no-files-found: warn
