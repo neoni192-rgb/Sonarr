@@ -7,6 +7,7 @@ using NzbDrone.Core.Configuration;
 using NzbDrone.Core.Datastore;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.Pending;
+using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Queue;
@@ -16,6 +17,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
 {
     public class AnimeAiringRecoveryCommand : Command
     {
+        public override bool IsExclusive => true;
     }
 
     // Runs through the native scheduled command queue, indexers and download decisions.
@@ -83,14 +85,28 @@ namespace NzbDrone.Core.MetadataSource.AniList
 
         private bool OtherSearchActive() => _commands.All().Any(c =>
             (c.Status is CommandStatus.Queued or CommandStatus.Started) &&
-            c.Body is EpisodeSearchCommand or MissingEpisodeSearchCommand or CutoffUnmetEpisodeSearchCommand or SeriesSearchCommand or SeasonSearchCommand);
+            c.Body is EpisodeSearchCommand or MissingEpisodeSearchCommand or CutoffUnmetEpisodeSearchCommand or SeriesSearchCommand or SeasonSearchCommand or RssSyncCommand);
 
         private bool AlreadyPending(Episode episode) =>
             _queue.GetQueue().Any(q => q.Episodes?.Any(e => e.Id == episode.Id) == true) ||
             _pending.GetPendingRemoteEpisodes(episode.SeriesId).Any(r => r.Episodes?.Any(e => e.Id == episode.Id) == true);
 
-        private bool CanSearch(Series series, Episode episode, DateTime now) =>
-            Enabled && IsEligible(series, episode, _resolver.Resolve(series, episode), now) && !AlreadyPending(episode);
+        private bool CanSearch(Series series, Episode episode, EffectiveAnimeAiringDate airing, DateTime now) =>
+            Enabled && IsEligible(series, episode, airing, now) && !AlreadyPending(episode);
+
+        private RecoveryIdentity CaptureIdentity(Series series, Episode episode, EffectiveAnimeAiringDate airing)
+        {
+            return new RecoveryIdentity(
+                series.Id, series.TvdbId, episode.Id, episode.TvdbId, episode.SeasonNumber, episode.EpisodeNumber,
+                episode.AbsoluteEpisodeNumber, episode.SceneSeasonNumber, episode.SceneEpisodeNumber, episode.SceneAbsoluteEpisodeNumber,
+                episode.AirDateUtc, airing.Date,
+                _config.ReviewedAnimeAiringMappings, _config.AutomaticAnimeAiringTvdbIds);
+        }
+
+        private sealed record RecoveryIdentity(
+            int SeriesId, int SeriesTvdbId, int EpisodeId, int EpisodeTvdbId, int Season, int EpisodeNumber,
+            int? AbsoluteNumber, int? SceneSeason, int? SceneEpisode, int? SceneAbsolute,
+            DateTime? NativeDate, DateTime? EffectiveDate, string ReviewedMappings, string AutomaticScope);
 
         public void Execute(AnimeAiringRecoveryCommand message)
         {
@@ -120,11 +136,14 @@ namespace NzbDrone.Core.MetadataSource.AniList
                         var episode = _episodes.GetEpisode(candidate.Id);
                         var series = _series.GetSeries(episode.SeriesId);
                         var now = DateTime.UtcNow;
-                        if (!CanSearch(series, episode, now) ||
+                        var airing = _resolver.Resolve(series, episode);
+                        if (!CanSearch(series, episode, airing, now) ||
                             (episode.LastSearchTime.HasValue && now - episode.LastSearchTime.Value < RetryInterval))
                         {
                             continue;
                         }
+
+                        var identity = CaptureIdentity(series, episode, airing);
 
                         // Limit failed/no-indexer attempts as well; native LastSearchTime
                         // remains authoritative across restarts when an indexer was searched.
@@ -135,12 +154,28 @@ namespace NzbDrone.Core.MetadataSource.AniList
                         // A search may take time: do not hand stale decisions to the downloader.
                         episode = _episodes.GetEpisode(candidate.Id);
                         series = _series.GetSeries(episode.SeriesId);
-                        if (!CanSearch(series, episode, DateTime.UtcNow) || OtherSearchActive())
+                        airing = _resolver.Resolve(series, episode);
+                        if (!CanSearch(series, episode, airing, DateTime.UtcNow) ||
+                            identity != CaptureIdentity(series, episode, airing) || OtherSearchActive())
                         {
                             continue;
                         }
 
-                        _downloads.ProcessDecisions(decisions).GetAwaiter().GetResult();
+                        // Recovery is for this exact missing episode, not for packs or
+                        // other episodes returned incidentally by an indexer.
+                        var targeted = decisions.Where(d => d.RemoteEpisode.Series?.Id == series.Id &&
+                            d.RemoteEpisode.Series.TvdbId == series.TvdbId &&
+                            d.RemoteEpisode.Episodes?.Count == 1 &&
+                            d.RemoteEpisode.Episodes[0].Id == episode.Id &&
+                            d.RemoteEpisode.Episodes[0].SeriesId == series.Id &&
+                            d.RemoteEpisode.Episodes[0].TvdbId == episode.TvdbId &&
+                            d.RemoteEpisode.Episodes[0].SeasonNumber == episode.SeasonNumber &&
+                            d.RemoteEpisode.Episodes[0].EpisodeNumber == episode.EpisodeNumber).ToList();
+
+                        if (targeted.Count > 0)
+                        {
+                            _downloads.ProcessDecisions(targeted).GetAwaiter().GetResult();
+                        }
                     }
                     catch (ModelNotFoundException)
                     {

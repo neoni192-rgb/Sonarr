@@ -9,6 +9,7 @@ using NzbDrone.Core.Configuration;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Download.Pending;
+using NzbDrone.Core.Indexers;
 using NzbDrone.Core.IndexerSearch;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.MetadataSource.AniList;
@@ -43,7 +44,10 @@ namespace NzbDrone.Core.Test.MetadataSource
             _now = DateTime.UtcNow;
             _owner = new Series { Id = 10, TvdbId = 20, SeriesType = SeriesTypes.Anime, Monitored = true, Runtime = 24 };
             _episode = new Episode { Id = 101, SeriesId = 10, SeasonNumber = 1, EpisodeNumber = 1, Monitored = true, AirDateUtc = _now.AddDays(7) };
-            _decisions = new List<DownloadDecision>();
+            _decisions = new List<DownloadDecision>
+            {
+                new(new RemoteEpisode { Series = _owner, Episodes = new List<Episode> { _episode } })
+            };
             _config = new Mock<IConfigService>();
             _config.SetupGet(c => c.EnableAnimeAiringIntegration).Returns(true);
             _config.SetupGet(c => c.EnableAnimeAiringRecoverySearch).Returns(true);
@@ -64,7 +68,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             _search = new Mock<ISearchForReleases>();
             _search.Setup(s => s.EpisodeSearch(It.IsAny<Episode>(), false, false)).ReturnsAsync(_decisions);
             _downloads = new Mock<IProcessDownloadDecisions>();
-            _downloads.Setup(d => d.ProcessDecisions(_decisions)).ReturnsAsync((ProcessedDecisions)null);
+            _downloads.Setup(d => d.ProcessDecisions(It.IsAny<List<DownloadDecision>>())).ReturnsAsync((ProcessedDecisions)null);
             _subject = new AnimeAiringRecoveryService(
                 _config.Object,
                 _queries.Object,
@@ -94,7 +98,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             Execute();
             Execute();
             _search.Verify(s => s.EpisodeSearch(_episode, false, false), Times.Once);
-            _downloads.Verify(d => d.ProcessDecisions(_decisions), Times.Once);
+            _downloads.Verify(d => d.ProcessDecisions(It.Is<List<DownloadDecision>>(v => v.SequenceEqual(_decisions))), Times.Once);
         }
 
         [TestCase(false, true)]
@@ -186,6 +190,78 @@ namespace NzbDrone.Core.Test.MetadataSource
             });
             Execute();
             _downloads.Verify(d => d.ProcessDecisions(It.IsAny<List<DownloadDecision>>()), Times.Never);
+        }
+
+        [Test]
+        public void uses_native_exclusive_command_queue()
+        {
+            Assert.That(new AnimeAiringRecoveryCommand().IsExclusive, Is.True);
+        }
+
+        [TestCase(CommandStatus.Queued)]
+        [TestCase(CommandStatus.Started)]
+        public void yields_to_rss_commands(CommandStatus status)
+        {
+            _commands.Setup(c => c.All()).Returns(new List<CommandModel> { new() { Status = status, Body = new RssSyncCommand() } });
+
+            Execute();
+
+            VerifyNoSearch();
+        }
+
+        [Test]
+        public void discards_still_eligible_decisions_when_airing_date_changes()
+        {
+            _search.Setup(s => s.EpisodeSearch(_episode, false, false)).ReturnsAsync(() =>
+            {
+                _resolver.Setup(r => r.Resolve(_owner, _episode)).Returns(new EffectiveAnimeAiringDate(true, _now.AddHours(-2)));
+                return _decisions;
+            });
+
+            Execute();
+
+            _downloads.Verify(d => d.ProcessDecisions(It.IsAny<List<DownloadDecision>>()), Times.Never);
+        }
+
+        [Test]
+        public void discards_decisions_when_episode_identity_changes()
+        {
+            _search.Setup(s => s.EpisodeSearch(_episode, false, false)).ReturnsAsync(() =>
+            {
+                _episode.EpisodeNumber = 2;
+                return _decisions;
+            });
+
+            Execute();
+
+            _downloads.Verify(d => d.ProcessDecisions(It.IsAny<List<DownloadDecision>>()), Times.Never);
+        }
+
+        [Test]
+        public void discards_decisions_when_mapping_configuration_changes()
+        {
+            _search.Setup(s => s.EpisodeSearch(_episode, false, false)).ReturnsAsync(() =>
+            {
+                _config.SetupGet(c => c.AutomaticAnimeAiringTvdbIds).Returns("20");
+                return _decisions;
+            });
+
+            Execute();
+
+            _downloads.Verify(d => d.ProcessDecisions(It.IsAny<List<DownloadDecision>>()), Times.Never);
+        }
+
+        [Test]
+        public void processes_only_the_target_episode_and_not_incidental_packs()
+        {
+            var unrelated = new Episode { Id = 102, SeriesId = 10, SeasonNumber = 1, EpisodeNumber = 2 };
+            var target = _decisions.Single();
+            _decisions.Add(new DownloadDecision(new RemoteEpisode { Series = _owner, Episodes = new List<Episode> { unrelated } }));
+            _decisions.Add(new DownloadDecision(new RemoteEpisode { Series = _owner, Episodes = new List<Episode> { _episode, unrelated } }));
+
+            Execute();
+
+            _downloads.Verify(d => d.ProcessDecisions(It.Is<List<DownloadDecision>>(v => v.Count == 1 && v[0] == target)), Times.Once);
         }
 
         [Test]
