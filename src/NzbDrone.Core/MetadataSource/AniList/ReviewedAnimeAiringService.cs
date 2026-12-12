@@ -335,7 +335,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
                     var expires = schedule.FetchedAtUtc.AddHours(2);
                     if (schedule.Id != mapping.AniListId || schedule.MalId != mapping.MalId || schedule.EpisodeCount != count ||
                         schedule.Status is not ("RELEASING" or "FINISHED") || expires <= DateTime.UtcNow || schedule.FetchedAtUtc > DateTime.UtcNow ||
-                        (candidate.Automatic && schedule.Format is not ("TV" or "TV_SHORT")))
+                        schedule.Format is not ("TV" or "TV_SHORT"))
                     {
                         continue;
                     }

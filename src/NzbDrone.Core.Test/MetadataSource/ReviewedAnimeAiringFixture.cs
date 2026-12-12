@@ -56,7 +56,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             _client.Setup(x => x.GetSchedule(40)).Returns(new AniListAiringSchedule(40, 30, 2, "RELEASING", new Dictionary<int, DateTime>
             {
                 [1] = DateTime.UtcNow.AddDays(-1)
-            }));
+            }) { Format = "TV" });
             _service = new ReviewedAnimeAiringService(_config.Object, _series.Object, _episodes.Object, _client.Object, new CacheManager(), LogManager.GetCurrentClassLogger());
         }
 
@@ -70,6 +70,37 @@ namespace NzbDrone.Core.Test.MetadataSource
             result.Date.Should().BeBefore(DateTime.UtcNow);
             _episode.AirDateUtc.Should().Be(original);
             _client.Verify(x => x.GetSchedule(40), Times.Once);
+        }
+
+        [TestCase("TV", true)]
+        [TestCase("TV_SHORT", true)]
+        [TestCase("MOVIE", false)]
+        [TestCase(null, false)]
+        [TestCase("", false)]
+        [TestCase("ONA", false)]
+        public void reviewed_single_episode_range_requires_supported_tv_format(string format, bool available)
+        {
+            _config.SetupGet(x => x.ReviewedAnimeAiringMappings).Returns("20:2:13:13:40:30");
+            var date = DateTime.UtcNow.AddDays(-1);
+            _client.Setup(x => x.GetSchedule(40)).Returns(new AniListAiringSchedule(40, 30, 1, "FINISHED", new Dictionary<int, DateTime>
+            {
+                [1] = date
+            }) { Format = "TV" });
+            _service.Execute(new RefreshAnimeAiringCommand());
+            _service.Resolve(_owner, _episode).Date.Should().Be(date);
+
+            _client.Setup(x => x.GetSchedule(40)).Returns(new AniListAiringSchedule(40, 30, 1, "FINISHED", new Dictionary<int, DateTime>
+            {
+                [1] = date
+            }) { Format = format });
+            _service.Execute(new RefreshAnimeAiringCommand());
+
+            var result = _service.Resolve(_owner, _episode);
+            result.Managed.Should().BeTrue();
+            result.Date.Should().Be(available ? date : (DateTime?)null);
+
+            var gate = new AirDateSpecification(Mock.Of<ITermMatcherService>(), Profiles(), _service, LogManager.GetCurrentClassLogger());
+            gate.IsSatisfiedBy(Candidate(DateTime.UtcNow.AddHours(-2)), new()).Accepted.Should().Be(available);
         }
 
         [Test]
@@ -160,6 +191,7 @@ namespace NzbDrone.Core.Test.MetadataSource
         {
             _client.Setup(x => x.GetSchedule(40)).Returns(new AniListAiringSchedule(40, 30, 2, "RELEASING", new Dictionary<int, DateTime> { [1] = DateTime.UtcNow.AddDays(-1) })
             {
+                Format = "TV",
                 FetchedAtUtc = DateTime.UtcNow.AddHours(-3)
             });
             _service.Execute(new RefreshAnimeAiringCommand());
@@ -192,7 +224,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             {
                 _series.Setup(x => x.GetAllSeries()).Returns(new List<Series> { _owner, other });
                 _service.Handle(new SeriesUpdatedEvent(other));
-                return new AniListAiringSchedule(40, 30, 2, "RELEASING", new Dictionary<int, DateTime> { [1] = DateTime.UtcNow.AddDays(-1) });
+                return new AniListAiringSchedule(40, 30, 2, "RELEASING", new Dictionary<int, DateTime> { [1] = DateTime.UtcNow.AddDays(-1) }) { Format = "TV" };
             });
             _service.Execute(new RefreshAnimeAiringCommand());
             _service.Resolve(_owner, _episode).Date.Should().BeNull();

@@ -217,7 +217,20 @@ namespace NzbDrone.Core.Download
             }
 
             var filename = string.Format("{0}.torrent", FileNameBuilder.CleanFileName(remoteEpisode.Release.Title));
-            var hash = _torrentFileInfoReader.GetHashFromTorrentFile(torrentFile);
+            string hash;
+            try
+            {
+                hash = _torrentFileInfoReader.GetHashFromTorrentFile(torrentFile);
+            }
+            catch (Exception ex) when (RequiresTorrentFileInspection(indexer))
+            {
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent metadata hash", ex);
+            }
+
+            if (RequiresTorrentFileInspection(indexer) && hash.IsNullOrWhiteSpace())
+            {
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent metadata hash: missing hash");
+            }
 
             EnsureReleaseIsNotBlocklisted(remoteEpisode, indexer, hash);
             EnsureTorrentDoesNotContainRejectedFiles(remoteEpisode, indexer, torrentFile);
