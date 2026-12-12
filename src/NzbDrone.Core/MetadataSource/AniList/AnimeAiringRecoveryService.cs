@@ -97,10 +97,20 @@ namespace NzbDrone.Core.MetadataSource.AniList
         private RecoveryIdentity CaptureIdentity(Series series, Episode episode, EffectiveAnimeAiringDate airing)
         {
             return new RecoveryIdentity(
-                series.Id, series.TvdbId, episode.Id, episode.TvdbId, episode.SeasonNumber, episode.EpisodeNumber,
-                episode.AbsoluteEpisodeNumber, episode.SceneSeasonNumber, episode.SceneEpisodeNumber, episode.SceneAbsoluteEpisodeNumber,
-                episode.AirDateUtc, airing.Date,
-                _config.ReviewedAnimeAiringMappings, _config.AutomaticAnimeAiringTvdbIds);
+                series.Id,
+                series.TvdbId,
+                episode.Id,
+                episode.TvdbId,
+                episode.SeasonNumber,
+                episode.EpisodeNumber,
+                episode.AbsoluteEpisodeNumber,
+                episode.SceneSeasonNumber,
+                episode.SceneEpisodeNumber,
+                episode.SceneAbsoluteEpisodeNumber,
+                episode.AirDateUtc,
+                airing.Date,
+                _config.ReviewedAnimeAiringMappings,
+                _config.AutomaticAnimeAiringTvdbIds);
         }
 
         private sealed record RecoveryIdentity(
