@@ -49,7 +49,7 @@ function Start-Lab([string]$root,[string]$expected,[string]$label) {
   Check "$label data path" ([IO.Path]::GetFullPath($status.appData) -eq [IO.Path]::GetFullPath($data))
   foreach($path in @('indexer','downloadclient','rootfolder','series')) {
     $result=Api "api/v3/$path"
-    Check "$label empty $path" (@($result).Count -eq 0)
+    Check "$label empty $path" ($null -eq $result -or @($result).Count -eq 0)
   }
   $queue=Api 'api/v3/queue?page=1&pageSize=10'
   Check "$label empty queue" ($queue.totalRecords -eq 0)
@@ -67,7 +67,7 @@ try {
     Check "$($item.version) Windows executable" ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -eq $item.version)
     Check "$($item.version) UI included" (Test-Path -LiteralPath (Join-Path $root 'UI/index.html'))
     foreach($binary in @(Get-ChildItem -LiteralPath $root -Filter '*.exe' -File -Recurse)) {
-      New-NetFirewallRule -DisplayName ('SNX pilot '+$binary.Name) -Group $ruleGroup -Direction Outbound -Action Block -Program $binary.FullName -RemoteAddress @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0') -Profile Any | Out-Null
+      New-NetFirewallRule -DisplayName ('SNX pilot '+$binary.Name) -Group $ruleGroup -Direction Outbound -Action Block -Program $binary.FullName -RemoteAddress Any -Profile Any | Out-Null
     }
   }
   Check 'outbound firewall rules installed' (@(Get-NetFirewallRule -Group $ruleGroup).Count -gt 0)
