@@ -2367,7 +2367,7 @@
   "SnxAnimeAiring": "AniList anime airing (pilot)",
   "SnxAnimeRecoverySearch": "Search automatically after AniList airing",
   "SnxAnimeRecoverySearchHelp": "Optional recovery search only for selected, monitored missing episodes that have aired according to AniList but are not yet eligible by TVDB. Checks every 30 minutes, at most five searches per run, with a two-hour retry interval.",
-  "SnxAutomaticAnimeScope": "Automatic mapping ? TVDB series IDs",
+  "SnxAutomaticAnimeScope": "Automatic mapping - TVDB series IDs",
   "SnxAutomaticAnimeScopeHelp": "Separate IDs with semicolons, e.g. 12345;67890. Simple seasons and uniquely corroborated multi-part TV anime are mapped automatically. Ambiguous mappings require review. Leave empty to disable automatic mapping.",
   "SnxEnableAnimeAiring": "Enable AniList airing integration",
   "SnxEnableAnimeAiringHelp": "Use AniList for selected anime only. Missing or ambiguous evidence blocks managed episodes until the next successful refresh (every 30 minutes). TVDB metadata is not overwritten.",
