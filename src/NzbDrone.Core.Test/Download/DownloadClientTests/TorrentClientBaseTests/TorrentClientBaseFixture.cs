@@ -92,7 +92,7 @@ namespace NzbDrone.Core.Test.Download.DownloadClientTests.TorrentClientBaseTests
             var remoteEpisode = CreateRemoteEpisode();
             remoteEpisode.Release.DownloadUrl = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
 
-            Assert.ThrowsAsync<ReleaseDownloadException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
 
             Mocker.GetMock<ITorrentFileInfoReader>()
                   .Verify(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()), Times.Never());
@@ -143,7 +143,7 @@ namespace NzbDrone.Core.Test.Download.DownloadClientTests.TorrentClientBaseTests
                   .Setup(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()))
                   .Throws(new InvalidOperationException("Invalid file list"));
 
-            Assert.ThrowsAsync<ReleaseDownloadException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
 
             Mocker.GetMock<IBlocklistService>()
                   .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
@@ -154,7 +154,7 @@ namespace NzbDrone.Core.Test.Download.DownloadClientTests.TorrentClientBaseTests
         {
             GivenTorrentFiles();
 
-            Assert.ThrowsAsync<ReleaseDownloadException>(async () => await Subject.Download(CreateRemoteEpisode(), CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(CreateRemoteEpisode(), CreateIndexerWithFailDownloads(FailDownloads.Executables)));
 
             Mocker.GetMock<IBlocklistService>()
                   .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());

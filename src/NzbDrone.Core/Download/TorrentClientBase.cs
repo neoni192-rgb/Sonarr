@@ -79,7 +79,7 @@ namespace NzbDrone.Core.Download
             {
                 if (torrentUrl.IsNullOrWhiteSpace())
                 {
-                    throw new ReleaseDownloadException(remoteEpisode.Release, "Torrent file inspection required; magnet-only release cannot be verified");
+                    throw new ReleaseInspectionException(remoteEpisode.Release, "Torrent file inspection required; magnet-only release cannot be verified");
                 }
 
                 return await DownloadFromWebUrl(remoteEpisode, indexer, torrentUrl);
@@ -239,7 +239,7 @@ namespace NzbDrone.Core.Download
         {
             if (RequiresTorrentFileInspection(indexer))
             {
-                throw new ReleaseDownloadException(remoteEpisode.Release, "Torrent file inspection required; magnet redirect cannot be verified");
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Torrent file inspection required; magnet redirect cannot be verified");
             }
 
             string hash = null;
@@ -306,12 +306,12 @@ namespace NzbDrone.Core.Download
             }
             catch (Exception ex)
             {
-                throw new ReleaseDownloadException(remoteEpisode.Release, "Unable to verify torrent file list", ex);
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent file list", ex);
             }
 
             if (fileNames == null || fileNames.Count == 0 || fileNames.Any(f => f.IsNullOrWhiteSpace()))
             {
-                throw new ReleaseDownloadException(remoteEpisode.Release, "Unable to verify torrent file list: missing file names");
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent file list: missing file names");
             }
 
             ValidateFileNames(remoteEpisode, fileNames, failDownloads);

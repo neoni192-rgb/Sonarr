@@ -163,6 +163,11 @@ namespace NzbDrone.Core.Download
                 _logger.Trace("Release {0} no longer available on indexer.", remoteEpisode);
                 throw;
             }
+            catch (ReleaseInspectionException)
+            {
+                _logger.Debug("Release {0} could not satisfy torrent inspection policy.", remoteEpisode);
+                throw;
+            }
             catch (ReleaseBlockedException)
             {
                 _logger.Trace("Release {0} previously added to blocklist, not sending to download client again.", remoteEpisode);

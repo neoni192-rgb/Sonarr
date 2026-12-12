@@ -113,6 +113,26 @@ namespace NzbDrone.Core.Test.Download
         }
 
         [Test]
+        public void Download_report_should_not_penalize_providers_or_fallback_on_inspection_rejection()
+        {
+            _parseResult.Release.DownloadProtocol = DownloadProtocol.Torrent;
+            var first = WithTorrentClient();
+            first.Setup(s => s.Download(It.IsAny<RemoteEpisode>(), It.IsAny<IIndexer>()))
+                .Throws(new ReleaseInspectionException(_parseResult.Release, "Torrent metadata unavailable"));
+            var second = WithTorrentClient();
+            second.SetupGet(s => s.Definition).Returns(Builder<IndexerDefinition>.CreateNew().With(d => d.Id = 2).Build());
+
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.DownloadReport(_parseResult, null));
+
+            second.Verify(s => s.Download(It.IsAny<RemoteEpisode>(), It.IsAny<IIndexer>()), Times.Never());
+            Mocker.GetMock<IIndexerStatusService>()
+                .Verify(v => v.RecordFailure(It.IsAny<int>(), It.IsAny<TimeSpan>()), Times.Never());
+            Mocker.GetMock<IDownloadClientStatusService>()
+                .Verify(v => v.RecordFailure(It.IsAny<int>(), It.IsAny<TimeSpan>()), Times.Never());
+            VerifyEventNotPublished<EpisodeGrabbedEvent>();
+        }
+
+        [Test]
         public void Download_report_should_trigger_indexer_backoff_on_indexer_error()
         {
             var mock = WithUsenetClient();
