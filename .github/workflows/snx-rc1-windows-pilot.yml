@@ -1,4 +1,4 @@
-name: SNX RC1 Windows external package policy
+name: SNX RC1 upstream 3041 migration
 on:
   push:
     branches:
@@ -37,13 +37,24 @@ jobs:
             Write-Host "SHA256 PASS $($item.name) $($item.id)"
             Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $lab $item.dest)
           }
-      - name: Verify native external package policy
+      - name: Download official 5.0.0.3041 baseline and verify SHA256
         shell: pwsh
-        run: ./qa/snx-rc1-package-policy.ps1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lab = Join-Path $env:RUNNER_TEMP 'snx-rc1-windows-pilot'
+          $zip = Join-Path $lab 'upstream-3041.zip'
+          & curl.exe --fail --silent --show-error --location -o $zip 'https://github.com/Sonarr/Sonarr/releases/download/v5.0.0.3041/Sonarr.develop.5.0.0.3041.win-x64.zip'
+          if ($LASTEXITCODE -ne 0) {throw 'Official baseline download failed'}
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'fbca3d269f13b88df4745aa4648f8aeca9b9eae56f6fdc7321ee492459210976') {throw 'Official baseline SHA256 mismatch'}
+          Write-Host 'SHA256 PASS upstream v5.0.0.3041'
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $lab 'upstream')
+      - name: Run isolated official baseline migration and rollback
+        shell: pwsh
+        run: ./qa/snx-rc1-upstream-migration.ps1
       - name: Preserve non-secret evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: snx-rc1-package-policy-evidence
-          path: ${{ runner.temp }}/snx-rc1-windows-pilot/package-policy-evidence.json
+          name: snx-rc1-upstream-migration-evidence
+          path: ${{ runner.temp }}/snx-rc1-windows-pilot/upstream-migration-evidence.json
           if-no-files-found: warn
