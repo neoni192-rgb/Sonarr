@@ -5,7 +5,9 @@ using FizzWare.NBuilder;
 using FluentAssertions;
 using Moq;
 using NUnit.Framework;
+using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.DecisionEngine.Specifications;
+using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Parser.Model;
 using NzbDrone.Core.Profiles.Releases;
 using NzbDrone.Core.Test.Framework;
@@ -51,6 +53,58 @@ namespace NzbDrone.Core.Test.DecisionEngineTests
                         AirDateGracePeriod = gracePeriod
                     }
                 });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void rejects_undated_regular_anime_even_without_air_date_profile(bool profileExists)
+        {
+            _remoteEpisode.Series.SeriesType = SeriesTypes.Anime;
+            var episode = _remoteEpisode.Episodes.Single();
+            episode.SeasonNumber = 1;
+            episode.AirDateUtc = null;
+            if (profileExists)
+            {
+                GivenSettings(false, 0);
+            }
+            else
+            {
+                Mocker.GetMock<IReleaseProfileService>()
+                    .Setup(s => s.EnabledForTags(It.IsAny<HashSet<int>>(), It.IsAny<int>()))
+                    .Returns(new List<ReleaseProfile>());
+            }
+
+            var decision = Subject.IsSatisfiedBy(_remoteEpisode, new());
+            decision.Accepted.Should().BeFalse();
+            decision.Reason.Should().Be(DownloadRejectionReason.BeforeAirDate);
+        }
+
+        [Test]
+        public void accepts_undated_tvdb_anime_with_valid_anilist_evidence()
+        {
+            _remoteEpisode.Series.SeriesType = SeriesTypes.Anime;
+            var episode = _remoteEpisode.Episodes.Single();
+            episode.SeasonNumber = 1;
+            episode.AirDateUtc = null;
+            _remoteEpisode.Release.PublishDate = DateTime.UtcNow.AddHours(-1);
+            GivenSettings(false, 0);
+            Mocker.GetMock<IAnimeAiringResolver>()
+                .Setup(s => s.Resolve(_remoteEpisode.Series, episode))
+                .Returns(new EffectiveAnimeAiringDate(true, DateTime.UtcNow.AddHours(-2)));
+
+            Subject.IsSatisfiedBy(_remoteEpisode, new()).Accepted.Should().BeTrue();
+        }
+
+        [TestCase(SeriesTypes.Anime, 0)]
+        [TestCase(SeriesTypes.Standard, 1)]
+        public void preserves_native_behavior_for_specials_and_non_anime(SeriesTypes seriesType, int season)
+        {
+            _remoteEpisode.Series.SeriesType = seriesType;
+            _remoteEpisode.Episodes.Single().SeasonNumber = season;
+            _remoteEpisode.Episodes.Single().AirDateUtc = null;
+            GivenSettings(false, 0);
+
+            Subject.IsSatisfiedBy(_remoteEpisode, new()).Accepted.Should().BeTrue();
         }
 
         [Test]

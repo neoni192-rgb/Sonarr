@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.DecisionEngine.Specifications;
+using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Tags;
 using NzbDrone.Core.Tv;
 using NzbDrone.SignalR;
@@ -16,16 +17,19 @@ namespace Sonarr.Api.V5.Calendar
     public class CalendarController : EpisodeControllerWithSignalR
     {
         private readonly ITagService _tagService;
+        private readonly IAnimeAiringQueries _airingQueries;
 
         public CalendarController(IBroadcastSignalRMessage signalR,
                             IEpisodeService episodeService,
                             ISeriesService seriesService,
                             IUpgradableSpecification qualityUpgradableSpecification,
                             ITagService tagService,
+                            IAnimeAiringQueries airingQueries,
                             ICustomFormatCalculationService formatCalculator)
             : base(episodeService, seriesService, qualityUpgradableSpecification, formatCalculator, signalR)
         {
             _tagService = tagService;
+            _airingQueries = airingQueries;
         }
 
         [HttpGet]
@@ -34,7 +38,7 @@ namespace Sonarr.Api.V5.Calendar
         {
             var startUse = start ?? DateTime.Today;
             var endUse = end ?? DateTime.Today.AddDays(2);
-            var episodes = _episodeService.EpisodesBetweenDates(startUse, endUse, includeUnmonitored, includeSpecials);
+            var episodes = _airingQueries.Calendar(startUse, endUse, includeUnmonitored, includeSpecials);
             var seriesById = _seriesService.FindSeries(episodes.Select(e => e.SeriesId).Distinct()).ToDictionary(s => s.Id);
             var parsedTags = new List<int>();
             var result = new List<Episode>();

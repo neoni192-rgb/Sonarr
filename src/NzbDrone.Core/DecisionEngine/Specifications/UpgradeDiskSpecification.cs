@@ -1,9 +1,13 @@
+using System.Collections.Generic;
 using System.Linq;
 using NLog;
 using NzbDrone.Core.Configuration;
 using NzbDrone.Core.CustomFormats;
 using NzbDrone.Core.MediaFiles;
 using NzbDrone.Core.Parser.Model;
+using NzbDrone.Core.Profiles.Qualities;
+using NzbDrone.Core.Qualities;
+using NzbDrone.Core.Tv;
 
 namespace NzbDrone.Core.DecisionEngine.Specifications
 {
@@ -64,16 +68,21 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
                 {
                     _logger.Debug("Comparing file quality with report. Existing file is {0}.", file.Quality);
 
+                    var customFormats = _formatService.ParseCustomFormat(file);
+                    if (IsAnimeFormatDowngrade(file, qualityProfile, subject, customFormats))
+                    {
+                        _logger.Debug("Anime file would lose Custom Format score at the same quality, not counting as an upgrade.");
+                        continue;
+                    }
+
                     if (!_upgradableSpecification.CutoffNotMet(qualityProfile,
                             file.Quality,
-                            _formatService.ParseCustomFormat(file),
+                            customFormats,
                             subject.ParsedEpisodeInfo.Quality))
                     {
                         _logger.Debug("Cutoff already met for existing file, not an upgrade.");
                         continue;
                     }
-
-                    var customFormats = _formatService.ParseCustomFormat(file);
 
                     var upgradeableRejectReason = _upgradableSpecification.IsUpgradable(qualityProfile,
                         file.Quality,
@@ -125,7 +134,16 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
             return DownloadSpecDecision.Accept();
         }
 
-        private DownloadSpecDecision CheckUpgradeSpecification(NzbDrone.Core.MediaFiles.EpisodeFile file, NzbDrone.Core.Profiles.Qualities.QualityProfile qualityProfile, RemoteEpisode subject)
+        private static bool IsAnimeFormatDowngrade(EpisodeFile file, QualityProfile qualityProfile, RemoteEpisode subject, List<CustomFormat> currentFormats)
+        {
+            // Match the native import rule for equal-quality files. A newer revision
+            // must not turn a lower Custom Format score into an anime upgrade.
+            return subject.Series.SeriesType == SeriesTypes.Anime &&
+                   new QualityModelComparer(qualityProfile).Compare(subject.ParsedEpisodeInfo.Quality.Quality, file.Quality.Quality) == 0 &&
+                   qualityProfile.CalculateCustomFormatScore(subject.CustomFormats) < qualityProfile.CalculateCustomFormatScore(currentFormats);
+        }
+
+        private DownloadSpecDecision CheckUpgradeSpecification(EpisodeFile file, QualityProfile qualityProfile, RemoteEpisode subject)
         {
             if (file == null)
             {
@@ -135,9 +153,15 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
 
             _logger.Debug("Comparing file quality with report. Existing file is {0}.", file.Quality);
 
+            var customFormats = _formatService.ParseCustomFormat(file);
+            if (IsAnimeFormatDowngrade(file, qualityProfile, subject, customFormats))
+            {
+                return DownloadSpecDecision.Reject(DownloadRejectionReason.DiskCustomFormatScore, "Anime release would reduce the existing Custom Format score at the same quality");
+            }
+
             if (!_upgradableSpecification.CutoffNotMet(qualityProfile,
                     file.Quality,
-                    _formatService.ParseCustomFormat(file),
+                    customFormats,
                     subject.ParsedEpisodeInfo.Quality))
             {
                 _logger.Debug("Cutoff already met, rejecting.");
@@ -146,7 +170,6 @@ namespace NzbDrone.Core.DecisionEngine.Specifications
                 return DownloadSpecDecision.Reject(DownloadRejectionReason.DiskCutoffMet, "Existing file meets cutoff: {0}", qualityCutoff);
             }
 
-            var customFormats = _formatService.ParseCustomFormat(file);
             var upgradeableRejectReason = _upgradableSpecification.IsUpgradable(qualityProfile,
                 file.Quality,
                 customFormats,

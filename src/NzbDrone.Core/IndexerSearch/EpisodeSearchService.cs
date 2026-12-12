@@ -9,6 +9,7 @@ using NzbDrone.Core.Datastore;
 using NzbDrone.Core.DecisionEngine;
 using NzbDrone.Core.Download;
 using NzbDrone.Core.Messaging.Commands;
+using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Queue;
 using NzbDrone.Core.Tv;
 
@@ -24,12 +25,14 @@ namespace NzbDrone.Core.IndexerSearch
         private readonly IEpisodeCutoffService _episodeCutoffService;
         private readonly IQueueService _queueService;
         private readonly Logger _logger;
+        private readonly IAnimeAiringQueries _airingQueries;
 
         public EpisodeSearchService(ISearchForReleases releaseSearchService,
                                     IProcessDownloadDecisions processDownloadDecisions,
                                     IEpisodeService episodeService,
                                     IEpisodeCutoffService episodeCutoffService,
                                     IQueueService queueService,
+                                    IAnimeAiringQueries airingQueries,
                                     Logger logger)
         {
             _releaseSearchService = releaseSearchService;
@@ -37,6 +40,7 @@ namespace NzbDrone.Core.IndexerSearch
             _episodeService = episodeService;
             _episodeCutoffService = episodeCutoffService;
             _queueService = queueService;
+            _airingQueries = airingQueries;
             _logger = logger;
         }
 
@@ -170,7 +174,7 @@ namespace NzbDrone.Core.IndexerSearch
             }
 
             var queue = GetQueuedEpisodeIds();
-            var missing = episodes.Where(e => !queue.Contains(e.Id)).ToList();
+            var missing = (_airingQueries.AdjustMissing(episodes, message) ?? episodes).Where(e => !queue.Contains(e.Id)).ToList();
 
             SearchForBulkEpisodes(missing, monitored, message.Trigger == CommandTrigger.Manual).GetAwaiter().GetResult();
         }

@@ -85,6 +85,30 @@ namespace NzbDrone.Core.Configuration
             return _repository.Get(key.ToLower()) != null;
         }
 
+        public string ReviewedAnimeAiringMappings
+        {
+            get { return GetValue("ReviewedAnimeAiringMappings", string.Empty); }
+            set { SetValue("ReviewedAnimeAiringMappings", value); }
+        }
+
+        public string AutomaticAnimeAiringTvdbIds
+        {
+            get { return GetValue("AutomaticAnimeAiringTvdbIds", string.Empty); }
+            set { SetValue("AutomaticAnimeAiringTvdbIds", value); }
+        }
+
+        public bool EnableAnimeAiringIntegration
+        {
+            get { return GetValueBoolean("EnableAnimeAiringIntegration", false); }
+            set { SetValue("EnableAnimeAiringIntegration", value); }
+        }
+
+        public bool EnableAnimeAiringRecoverySearch
+        {
+            get { return GetValueBoolean("EnableAnimeAiringRecoverySearch", false); }
+            set { SetValue("EnableAnimeAiringRecoverySearch", value); }
+        }
+
         public bool AutoUnmonitorPreviouslyDownloadedEpisodes
         {
             get { return GetValueBoolean("AutoUnmonitorPreviouslyDownloadedEpisodes"); }

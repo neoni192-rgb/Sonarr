@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -83,16 +84,134 @@ namespace NzbDrone.Core.Test.Download.DownloadClientTests.TorrentClientBaseTests
             ExceptionVerification.ExpectedWarns(1);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void should_reject_magnet_only_when_inspection_required(bool preferTorrentFile)
+        {
+            Subject.SetPreferTorrentFile(preferTorrentFile);
+            var remoteEpisode = CreateRemoteEpisode();
+            remoteEpisode.Release.DownloadUrl = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Verify(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()), Times.Never());
+            Mocker.GetMock<IBlocklistService>()
+                  .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
         [Test]
-        public async Task should_not_check_torrent_files_when_downloading_magnet_link()
+        public async Task should_allow_magnet_when_no_inspection_categories_selected()
         {
             var remoteEpisode = CreateRemoteEpisode();
             remoteEpisode.Release.DownloadUrl = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
 
-            await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables));
+            await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads());
 
             Mocker.GetMock<ITorrentFileInfoReader>()
                   .Verify(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()), Times.Never());
+            Mocker.GetMock<IBlocklistService>()
+                  .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_inspect_torrent_even_when_client_prefers_magnet()
+        {
+            var remoteEpisode = CreateRemoteEpisode();
+            remoteEpisode.Release = new TorrentInfo
+            {
+                Title = _title,
+                DownloadUrl = _downloadUrl,
+                MagnetUrl = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a"
+            };
+
+            GivenTorrentFiles("setup.exe");
+
+            Assert.ThrowsAsync<ReleaseBlockedException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Verify(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()), Times.Once());
+
+            ExceptionVerification.ExpectedWarns(1);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void should_reject_invalid_torrent_hash_without_handoff_or_blocklisting(bool preferTorrentFile)
+        {
+            Subject.SetPreferTorrentFile(preferTorrentFile);
+            var remoteEpisode = CreateRemoteEpisode();
+            remoteEpisode.Release = new TorrentInfo
+            {
+                Title = _title,
+                DownloadUrl = _downloadUrl,
+                MagnetUrl = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a"
+            };
+            var error = new InvalidOperationException("Invalid torrent metadata");
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Setup(s => s.GetHashFromTorrentFile(It.IsAny<byte[]>()))
+                  .Throws(error);
+
+            var refusal = Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+
+            Assert.That(refusal.InnerException, Is.SameAs(error));
+            Assert.That(Subject.AddCalls, Is.Zero);
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Verify(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()), Times.Never());
+            Mocker.GetMock<IBlocklistService>()
+                  .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void should_reject_missing_torrent_hash_when_inspection_required(string hash)
+        {
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Setup(s => s.GetHashFromTorrentFile(It.IsAny<byte[]>()))
+                  .Returns(hash);
+
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(CreateRemoteEpisode(), CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+
+            Assert.That(Subject.AddCalls, Is.Zero);
+            Mocker.GetMock<IBlocklistService>()
+                  .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_preserve_native_hash_error_without_inspection()
+        {
+            var error = new InvalidOperationException("Invalid torrent metadata");
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Setup(s => s.GetHashFromTorrentFile(It.IsAny<byte[]>()))
+                  .Throws(error);
+
+            var failure = Assert.ThrowsAsync<InvalidOperationException>(async () => await Subject.Download(CreateRemoteEpisode(), CreateIndexerWithFailDownloads()));
+
+            Assert.That(failure, Is.SameAs(error));
+            Assert.That(Subject.AddCalls, Is.Zero);
+        }
+
+        [Test]
+        public void should_reject_unreadable_file_list_without_blocklisting()
+        {
+            var remoteEpisode = CreateRemoteEpisode();
+            Mocker.GetMock<ITorrentFileInfoReader>()
+                  .Setup(s => s.GetFileNamesFromTorrentFile(It.IsAny<byte[]>()))
+                  .Throws(new InvalidOperationException("Invalid file list"));
+
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(remoteEpisode, CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+
+            Mocker.GetMock<IBlocklistService>()
+                  .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_reject_empty_file_list_without_blocklisting()
+        {
+            GivenTorrentFiles();
+
+            Assert.ThrowsAsync<ReleaseInspectionException>(async () => await Subject.Download(CreateRemoteEpisode(), CreateIndexerWithFailDownloads(FailDownloads.Executables)));
+
             Mocker.GetMock<IBlocklistService>()
                   .Verify(s => s.Block(It.IsAny<RemoteEpisode>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never());
         }

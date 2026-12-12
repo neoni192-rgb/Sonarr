@@ -73,6 +73,18 @@ namespace NzbDrone.Core.Download
                 magnetUrl = torrentInfo.MagnetUrl;
             }
 
+            // An enabled file-extension policy requires inspectable torrent metadata,
+            // regardless of the client's usual preference for magnet links.
+            if (RequiresTorrentFileInspection(indexer))
+            {
+                if (torrentUrl.IsNullOrWhiteSpace())
+                {
+                    throw new ReleaseInspectionException(remoteEpisode.Release, "Torrent file inspection required; magnet-only release cannot be verified");
+                }
+
+                return await DownloadFromWebUrl(remoteEpisode, indexer, torrentUrl);
+            }
+
             if (PreferTorrentFile)
             {
                 if (torrentUrl.IsNotNullOrWhiteSpace())
@@ -205,7 +217,20 @@ namespace NzbDrone.Core.Download
             }
 
             var filename = string.Format("{0}.torrent", FileNameBuilder.CleanFileName(remoteEpisode.Release.Title));
-            var hash = _torrentFileInfoReader.GetHashFromTorrentFile(torrentFile);
+            string hash;
+            try
+            {
+                hash = _torrentFileInfoReader.GetHashFromTorrentFile(torrentFile);
+            }
+            catch (Exception ex) when (RequiresTorrentFileInspection(indexer))
+            {
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent metadata hash", ex);
+            }
+
+            if (RequiresTorrentFileInspection(indexer) && hash.IsNullOrWhiteSpace())
+            {
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent metadata hash: missing hash");
+            }
 
             EnsureReleaseIsNotBlocklisted(remoteEpisode, indexer, hash);
             EnsureTorrentDoesNotContainRejectedFiles(remoteEpisode, indexer, torrentFile);
@@ -225,6 +250,11 @@ namespace NzbDrone.Core.Download
 
         private string DownloadFromMagnetUrl(RemoteEpisode remoteEpisode, IIndexer indexer, string magnetUrl)
         {
+            if (RequiresTorrentFileInspection(indexer))
+            {
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Torrent file inspection required; magnet redirect cannot be verified");
+            }
+
             string hash = null;
             string actualHash = null;
 
@@ -255,6 +285,14 @@ namespace NzbDrone.Core.Download
             return actualHash;
         }
 
+        private static bool RequiresTorrentFileInspection(IIndexer indexer)
+        {
+            var settings = indexer?.Definition?.Settings as ITorrentIndexerSettings;
+
+            return settings?.RejectTorrentFilesWithBlockedExtensionsWhileGrabbing == true &&
+                   settings.FailDownloads?.Any() == true;
+        }
+
         private void EnsureTorrentDoesNotContainRejectedFiles(RemoteEpisode remoteEpisode, IIndexer indexer, byte[] torrentFile)
         {
             var indexerSettings = indexer?.Definition?.Settings as ITorrentIndexerSettings;
@@ -281,8 +319,12 @@ namespace NzbDrone.Core.Download
             }
             catch (Exception ex)
             {
-                _logger.Warn(ex, "Unable to parse file list from torrent for '{0}', skipping file extension check", remoteEpisode.Release.Title);
-                return;
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent file list", ex);
+            }
+
+            if (fileNames == null || fileNames.Count == 0 || fileNames.Any(f => f.IsNullOrWhiteSpace()))
+            {
+                throw new ReleaseInspectionException(remoteEpisode.Release, "Unable to verify torrent file list: missing file names");
             }
 
             ValidateFileNames(remoteEpisode, fileNames, failDownloads);

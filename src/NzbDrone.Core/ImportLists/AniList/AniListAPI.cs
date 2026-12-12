@@ -8,7 +8,8 @@ namespace NzbDrone.Core.ImportLists.AniList
     public enum AniListQuery
     {
         None,
-        QueryList
+        QueryList,
+        QueryAiringSchedule
     }
 
     public static class AniListAPI
@@ -51,12 +52,34 @@ namespace NzbDrone.Core.ImportLists.AniList
             }
         ";
 
+        private const string QueryAiringSchedule = @"
+            query ($id: Int, $page: Int) {
+                Media(id: $id, type: ANIME) {
+                    id
+                    idMal
+                    type
+                    format
+                    status
+                    episodes
+                    airingSchedule(page: $page, perPage: 50) {
+                        pageInfo { hasNextPage }
+                        nodes { episode airingAt }
+                    }
+                }
+            }
+        ";
+
         public static string BuildQuery(AniListQuery query, object data)
         {
             var querySource = "";
             if (query == AniListQuery.QueryList)
             {
                 querySource = QueryList;
+            }
+
+            if (query == AniListQuery.QueryAiringSchedule)
+            {
+                querySource = QueryAiringSchedule;
             }
 
             if (string.IsNullOrEmpty(querySource))

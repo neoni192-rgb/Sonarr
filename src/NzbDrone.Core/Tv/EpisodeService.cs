@@ -28,6 +28,7 @@ namespace NzbDrone.Core.Tv
         List<Episode> GetEpisodesBySceneSeason(int seriesId, int sceneSeasonNumber);
         List<Episode> EpisodesWithFiles(int seriesId);
         PagingSpec<Episode> EpisodesWithoutFiles(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags = null);
+        PagingSpec<Episode> EpisodesWithoutFilesUsingAiringDates(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags, IReadOnlyDictionary<int, DateTime?> airingDates);
         List<Episode> GetEpisodesByFileId(int episodeFileId);
         void UpdateEpisode(Episode episode);
         void SetEpisodeMonitored(int episodeId, bool monitored);
@@ -164,6 +165,11 @@ namespace NzbDrone.Core.Tv
         public PagingSpec<Episode> EpisodesWithoutFiles(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags = null)
         {
             return _episodeRepository.EpisodesWithoutFiles(pagingSpec, includeSpecials, seriesTags);
+        }
+
+        public PagingSpec<Episode> EpisodesWithoutFilesUsingAiringDates(PagingSpec<Episode> pagingSpec, bool includeSpecials, HashSet<int> seriesTags, IReadOnlyDictionary<int, DateTime?> airingDates)
+        {
+            return _episodeRepository.EpisodesWithoutFilesUsingAiringDates(pagingSpec, includeSpecials, seriesTags, airingDates);
         }
 
         public List<Episode> GetEpisodesByFileId(int episodeFileId)

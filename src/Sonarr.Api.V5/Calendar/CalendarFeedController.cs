@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Common.Extensions;
+using NzbDrone.Core.MetadataSource.AniList;
 using NzbDrone.Core.Tags;
 using NzbDrone.Core.Tv;
 using Sonarr.Http;
@@ -15,13 +16,13 @@ namespace Sonarr.Api.V5.Calendar;
 [V5FeedController("calendar")]
 public class CalendarFeedController : Controller
 {
-    private readonly IEpisodeService _episodeService;
+    private readonly IAnimeAiringQueries _airingQueries;
     private readonly ISeriesService _seriesService;
     private readonly ITagService _tagService;
 
-    public CalendarFeedController(IEpisodeService episodeService, ISeriesService seriesService, ITagService tagService)
+    public CalendarFeedController(IAnimeAiringQueries airingQueries, ISeriesService seriesService, ITagService tagService)
     {
-        _episodeService = episodeService;
+        _airingQueries = airingQueries;
         _seriesService = seriesService;
         _tagService = tagService;
     }
@@ -38,7 +39,7 @@ public class CalendarFeedController : Controller
             parsedTags.AddRange(tags.Split(',').Select(_tagService.GetTag).Select(t => t.Id));
         }
 
-        var episodes = _episodeService.EpisodesBetweenDates(start, end, unmonitored, includeSpecials);
+        var episodes = _airingQueries.Calendar(start, end, unmonitored, includeSpecials);
         var seriesById = _seriesService.FindSeries(episodes.Select(e => e.SeriesId).Distinct()).ToDictionary(s => s.Id);
         var calendar = new Ical.Net.Calendar
         {
