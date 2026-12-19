@@ -59,6 +59,8 @@ namespace NzbDrone.Core.Test.MetadataSource
 
         private IReadOnlyList<ReviewedAiringMapping> Match() => ComplexAnimeAiringMapping.Match(_series, _episodes, _schedules, _now);
 
+        private IReadOnlyList<ReviewedAiringMapping> Match(out string rejection) => ComplexAnimeAiringMapping.Match(_series, _episodes, _schedules, _now, out rejection);
+
         [Test]
         public void uniquely_maps_split_cour_even_when_current_episode_is_shifted()
         {
@@ -96,14 +98,17 @@ namespace NzbDrone.Core.Test.MetadataSource
         public void refuses_missing_historical_anchor()
         {
             _episodes[4].AirDateUtc = null;
-            Match().Should().BeEmpty();
+            Match(out var rejection).Should().BeEmpty();
+            new[] { "HISTORICAL_DATE_CONFLICT", "INSUFFICIENT_TVDB_HISTORY" }.Should().Contain(rejection.Split(' ')[0]);
         }
 
         [Test]
         public void refuses_conflicting_historical_day()
         {
             _episodes[2].AirDateUtc = _episodes[2].AirDateUtc.Value.AddDays(7);
-            Match().Should().BeEmpty();
+            Match(out var rejection).Should().BeEmpty();
+            rejection.Should().StartWith("HISTORICAL_DATE_CONFLICT AniList=40");
+            rejection.Should().Contain("agreeingDays=2").And.Contain("first=S1E3");
         }
 
         [Test]
@@ -177,7 +182,8 @@ namespace NzbDrone.Core.Test.MetadataSource
             Match().Should().BeEmpty();
             placeholder.AirDateUtc = null;
             placeholder.AirDate = "2027-01-01";
-            Match().Should().BeEmpty();
+            Match(out var rejection).Should().BeEmpty();
+            rejection.Should().StartWith("UNCOVERED_EPISODES count=1").And.Contain("textDatePresent=True");
         }
 
         [Test]
@@ -196,6 +202,45 @@ namespace NzbDrone.Core.Test.MetadataSource
             AddTrailingPlaceholder();
             _episodes.Add(new Episode { Id = 108, TvdbId = 208, SeriesId = 10, SeasonNumber = 2, EpisodeNumber = 2 });
             Match().Should().BeEmpty();
+        }
+
+        [Test]
+        public void maps_two_full_tv_seasons_with_movie_and_undated_next_season()
+        {
+            var firstDates = Enumerable.Range(1, 24).ToDictionary(n => n, n => _now.AddDays(-600 + (7 * n)));
+            var secondDates = Enumerable.Range(1, 14).ToDictionary(n => n, n => _now.AddDays(-300 + (7 * n)));
+            _series.Seasons = new List<Season> { new() { SeasonNumber = 1 }, new() { SeasonNumber = 2 }, new() { SeasonNumber = 3 } };
+            _series.AniListIds.Add(42);
+            _series.MalIds.Add(32);
+            _schedules = new List<AniListAiringSchedule>
+            {
+                new(40, 30, 24, "FINISHED", firstDates) { Format = "TV", FetchedAtUtc = _now },
+                new(41, 31, 14, "FINISHED", secondDates) { Format = "TV", FetchedAtUtc = _now },
+                new(42, 32, 1, "FINISHED", new Dictionary<int, DateTime> { [1] = _now.AddDays(-400) }) { Format = "MOVIE", FetchedAtUtc = _now }
+            };
+            _episodes = firstDates.Select(d => new Episode
+            {
+                Id = d.Key + 100, TvdbId = d.Key + 200, SeriesId = 10,
+                SeasonNumber = 1, EpisodeNumber = d.Key, AirDateUtc = d.Value
+            }).Concat(secondDates.Select(d => new Episode
+            {
+                Id = d.Key + 124, TvdbId = d.Key + 224, SeriesId = 10,
+                SeasonNumber = 2, EpisodeNumber = d.Key, AirDateUtc = d.Value.AddMinutes(-6)
+            })).ToList();
+            _episodes.Add(new Episode { Id = 139, TvdbId = 239, SeriesId = 10, SeasonNumber = 3, EpisodeNumber = 1 });
+
+            Match(out var rejection).Should().Equal(
+                new ReviewedAiringMapping(20, 1, 1, 24, 40, 30),
+                new ReviewedAiringMapping(20, 2, 1, 14, 41, 31));
+            rejection.Should().BeNull();
+            _episodes.Last().AirDateUtc.Should().BeNull();
+
+            // A genuine historical day disagreement must still fail closed,
+            // even when all other episodes and source identities agree.
+            _episodes[23].AirDateUtc = firstDates[24].AddDays(1);
+            Match(out rejection).Should().BeEmpty();
+            rejection.Should().StartWith("HISTORICAL_DATE_CONFLICT AniList=40");
+            rejection.Should().Contain("agreeingDays=23").And.Contain("first=S1E24");
         }
 
         [Test]

@@ -29,6 +29,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
     public interface IAnimeAiringResolver
     {
         EffectiveAnimeAiringDate Resolve(Series series, Episode episode);
+        IReadOnlySet<int> GetAutomaticAdmittedTvdbIds();
     }
 
     public class RefreshAnimeAiringCommand : Command
@@ -41,6 +42,9 @@ namespace NzbDrone.Core.MetadataSource.AniList
         IHandle<ConfigSavedEvent>
     {
         private const int MaxMappings = 100;
+
+        // Zero is an internal marker only; it cannot be entered as a TVDB ID.
+        internal const int AllAutomaticSeries = 0;
         private static readonly object RefreshLock = new();
         private static readonly object SnapshotLock = new();
         private static long _metadataRevision;
@@ -52,7 +56,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
         private readonly Logger _logger;
 
         private sealed record Entry(int SeriesId, int EpisodeId, int EpisodeTvdbId, ReviewedAiringMapping Mapping, DateTime? Date, DateTime ExpiresUtc, string ComplexIdentity = null);
-        private sealed record Snapshot(string Configuration, string AutomaticScope, IReadOnlyDictionary<(int, int, int), Entry> Entries, IReadOnlySet<int> AutomaticAniListIds, IReadOnlySet<int> AutomaticMalIds);
+        private sealed record Snapshot(string Configuration, string AutomaticScope, IReadOnlyDictionary<(int, int, int), Entry> Entries, IReadOnlySet<int> AutomaticAniListIds, IReadOnlySet<int> AutomaticMalIds, IReadOnlySet<int> AutomaticAdmittedTvdbIds);
 
         public ReviewedAnimeAiringService(IConfigService config, ISeriesService series, IEpisodeService episodes, IAniListAiringClient client, ICacheManager cacheManager, Logger logger)
         {
@@ -116,12 +120,19 @@ namespace NzbDrone.Core.MetadataSource.AniList
             return result.AsReadOnly();
         }
 
-        // Explicit pilot scope: selection is by series ID, not manual season boundaries.
+        // A standalone "*" opts into library-wide automatic discovery.
+        // Explicit IDs retain the original strict pilot semantics.
         public static IReadOnlySet<int> ParseAutomaticScope(string raw)
         {
             var ids = new HashSet<int>();
             if (string.IsNullOrWhiteSpace(raw))
             {
+                return ids;
+            }
+
+            if (raw == "*")
+            {
+                ids.Add(AllAutomaticSeries);
                 return ids;
             }
 
@@ -201,8 +212,11 @@ namespace NzbDrone.Core.MetadataSource.AniList
                     var autoRaw = _config.AutomaticAnimeAiringTvdbIds ?? string.Empty;
                     var automatic = ParseAutomaticScope(autoRaw);
                     var knownMappings = mappings.Concat(snapshot?.Entries.Values.Select(e => e.Mapping) ?? Enumerable.Empty<ReviewedAiringMapping>()).Distinct().ToArray();
+                    var allAutomatic = automatic.Contains(AllAutomaticSeries);
                     var affected = changed == null || changed.Any(series => series != null &&
-                        (automatic.Contains(series.TvdbId) || knownMappings.Any(mapping => Claims(series, mapping)) ||
+                        (automatic.Contains(series.TvdbId) ||
+                            (allAutomatic && snapshot?.AutomaticAdmittedTvdbIds.Contains(series.TvdbId) == true) ||
+                            knownMappings.Any(mapping => Claims(series, mapping)) ||
                             (snapshot != null && (series.AniListIds?.Overlaps(snapshot.AutomaticAniListIds) == true ||
                                 series.MalIds?.Overlaps(snapshot.AutomaticMalIds) == true))));
 
@@ -215,6 +229,34 @@ namespace NzbDrone.Core.MetadataSource.AniList
                             _metadataRevision++;
                         }
 
+                        return;
+                    }
+
+                    // Do not silently fall back to stale native dates for an already
+                    // admitted library-wide series when its evidence is invalidated.
+                    if (_config.EnableAnimeAiringIntegration && allAutomatic &&
+                        snapshot?.Configuration == raw && snapshot.AutomaticScope == autoRaw)
+                    {
+                        _metadataRevision++;
+                        var changedSeries = changed?.Where(series => series != null).ToArray();
+                        var unrepresentedClaim = changedSeries?.Any(series =>
+                            series.AniListIds?.Any(id => snapshot.AutomaticAniListIds.Contains(id) &&
+                                !knownMappings.Any(m => m.AniListId == id)) == true ||
+                            series.MalIds?.Any(id => snapshot.AutomaticMalIds.Contains(id) &&
+                                !knownMappings.Any(m => m.MalId == id)) == true) == true;
+                        var surviving = new Dictionary<(int, int, int), Entry>();
+                        if (changedSeries != null && !unrepresentedClaim)
+                        {
+                            // A normal series refresh need not invalidate unrelated
+                            // admitted series. Unrepresented movie claims and bulk
+                            // changes remain conservatively global.
+                            var affectedIds = knownMappings.Where(m => changedSeries.Any(series => Claims(series, m)))
+                                .Select(m => m.TvdbId).Concat(changedSeries.Select(series => series.TvdbId)).ToHashSet();
+                            surviving = snapshot.Entries.Where(pair => !affectedIds.Contains(pair.Value.Mapping.TvdbId))
+                                .ToDictionary(pair => pair.Key, pair => pair.Value);
+                        }
+
+                        _cache.Set("snapshot", snapshot with { Entries = surviving });
                         return;
                     }
                 }
@@ -236,9 +278,11 @@ namespace NzbDrone.Core.MetadataSource.AniList
         private void Refresh()
         {
             long revision;
+            Snapshot previousSnapshot;
             lock (SnapshotLock)
             {
                 revision = _metadataRevision;
+                previousSnapshot = _cache.Find("snapshot");
             }
 
             var raw = _config.ReviewedAnimeAiringMappings ?? string.Empty;
@@ -266,25 +310,42 @@ namespace NzbDrone.Core.MetadataSource.AniList
             var entries = new Dictionary<(int, int, int), Entry>();
             var inventory = mappings.Count == 0 && automatic.Count == 0 ? new List<Series>() : _series.GetAllSeries();
 
-            // Include the complete source crosswalk, including movies which do not
-            // produce episode entries, in the ownership invalidation boundary.
-            var automaticOwners = inventory.Where(s => automatic.Contains(s.TvdbId) &&
-                !mappings.Any(m => m.TvdbId == s.TvdbId)).ToArray();
-            var automaticAniListIds = automaticOwners.SelectMany(s => s.AniListIds ?? new HashSet<int>()).ToHashSet();
-            var automaticMalIds = automaticOwners.SelectMany(s => s.MalIds ?? new HashSet<int>()).ToHashSet();
-            var candidates = mappings.Select(mapping => (Mapping: mapping, Automatic: false)).ToList();
-            foreach (var owner in inventory.Where(s => automatic.Contains(s.TvdbId) &&
-                !mappings.Any(m => m.TvdbId == s.TvdbId) && HasSingleSeasonIdentity(s)))
+            var allAutomatic = automatic.Contains(AllAutomaticSeries);
+            var priorAdmitted = allAutomatic && previousSnapshot?.Configuration == raw && previousSnapshot.AutomaticScope == autoRaw
+                ? previousSnapshot.AutomaticAdmittedTvdbIds : new HashSet<int>();
+            var nowUtc = DateTime.UtcNow;
+            var loadedEpisodes = new Dictionary<int, List<Episode>>();
+            List<Episode> GetEpisodes(int seriesId)
             {
-                var proposed = TryAutomaticMapping(owner, _episodes.GetEpisodeBySeries(owner.Id));
+                if (!loadedEpisodes.TryGetValue(seriesId, out var result))
+                {
+                    result = _episodes.GetEpisodeBySeries(seriesId);
+                    loadedEpisodes.Add(seriesId, result);
+                }
+
+                return result;
+            }
+
+            // Discover from the entire library, but only request schedules for
+            // monitored anime with outstanding recent, future or undated episodes.
+            // Explicit pilot IDs retain their original scope.
+            var automaticOwners = inventory.Where(s => !mappings.Any(m => m.TvdbId == s.TvdbId) &&
+                (automatic.Contains(s.TvdbId) || (allAutomatic && s.Id > 0 && s.TvdbId > 0 &&
+                    s.SeriesType == SeriesTypes.Anime && s.Monitored && s.Status != SeriesStatusType.Deleted &&
+                    (priorAdmitted.Contains(s.TvdbId) || HasSingleSeasonIdentity(s) || ComplexAnimeAiringMapping.IsEligible(s)) &&
+                    GetEpisodes(s.Id).Any(e => e.SeasonNumber > 0 && e.Monitored && !e.HasFile &&
+                        (!e.AirDateUtc.HasValue || e.AirDateUtc.Value >= nowUtc.AddDays(-14)))))).ToArray();
+            var candidates = mappings.Select(mapping => (Mapping: mapping, Automatic: false)).ToList();
+            foreach (var owner in automaticOwners.Where(HasSingleSeasonIdentity))
+            {
+                var proposed = TryAutomaticMapping(owner, GetEpisodes(owner.Id));
                 if (proposed != null && !mappings.Any(m => m.AniListId == proposed.AniListId || m.MalId == proposed.MalId))
                 {
                     candidates.Add((proposed, true));
                 }
             }
 
-            foreach (var owner in inventory.Where(s => automatic.Contains(s.TvdbId) &&
-                !mappings.Any(m => m.TvdbId == s.TvdbId) && ComplexAnimeAiringMapping.IsEligible(s)))
+            foreach (var owner in automaticOwners.Where(ComplexAnimeAiringMapping.IsEligible))
             {
                 // Both complete source ID sets must be exclusive across the library.
                 if (inventory.Count(s => s.TvdbId == owner.TvdbId ||
@@ -292,6 +353,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
                         s.MalIds?.Overlaps(owner.MalIds) == true) != 1 ||
                     mappings.Any(m => owner.AniListIds.Contains(m.AniListId) || owner.MalIds.Contains(m.MalId)))
                 {
+                    _logger.Debug("Complex AniList mapping rejected for TVDB {0}: SOURCE_OWNERSHIP_CONFLICT", owner.TvdbId);
                     continue;
                 }
 
@@ -332,10 +394,13 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 try
                 {
                     var schedule = _client.GetSchedule(mapping.AniListId);
+                    var now = DateTime.UtcNow;
                     var expires = schedule.FetchedAtUtc.AddHours(2);
-                    if (schedule.Id != mapping.AniListId || schedule.MalId != mapping.MalId || schedule.EpisodeCount != count ||
-                        schedule.Status is not ("RELEASING" or "FINISHED") || expires <= DateTime.UtcNow || schedule.FetchedAtUtc > DateTime.UtcNow ||
-                        schedule.Format is not ("TV" or "TV_SHORT"))
+                    if (schedule.Id != mapping.AniListId || schedule.MalId != mapping.MalId ||
+                        schedule.Status is not ("RELEASING" or "FINISHED") || expires <= now || schedule.FetchedAtUtc > now ||
+                        schedule.Format is not ("TV" or "TV_SHORT") ||
+                        (schedule.EpisodeCount != count &&
+                            !(candidate.Automatic && AcceptUnknownEpisodeCount(schedule, episodes, now))))
                     {
                         continue;
                     }
@@ -360,9 +425,55 @@ namespace NzbDrone.Core.MetadataSource.AniList
                     raw == (_config.ReviewedAnimeAiringMappings ?? string.Empty) &&
                     autoRaw == (_config.AutomaticAnimeAiringTvdbIds ?? string.Empty))
                 {
-                    _cache.Set("snapshot", new Snapshot(raw, autoRaw, entries, automaticAniListIds, automaticMalIds));
+                    var admitted = priorAdmitted.Intersect(automaticOwners.Select(s => s.TvdbId)).ToHashSet();
+
+                    if (allAutomatic)
+                    {
+                        // Admission requires at least one confirmed date. Once
+                        // admitted, missing evidence remains fail-closed.
+                        var automaticIds = automaticOwners.Select(s => s.TvdbId).ToHashSet();
+                        admitted.UnionWith(entries.Values.Where(e => e.Date.HasValue && automaticIds.Contains(e.Mapping.TvdbId))
+                            .Select(e => e.Mapping.TvdbId));
+                        foreach (var key in entries.Keys.Where(k => automaticIds.Contains(k.Item1) && !admitted.Contains(k.Item1)).ToArray())
+                        {
+                            entries.Remove(key);
+                        }
+                    }
+
+                    // Include complete crosswalks for managed owners, including
+                    // movie identities that never produce episode entries.
+                    var managedOwners = allAutomatic
+                        ? automaticOwners.Where(s => admitted.Contains(s.TvdbId))
+                        : automaticOwners;
+                    var automaticAniListIds = managedOwners.SelectMany(s => s.AniListIds ?? new HashSet<int>()).ToHashSet();
+                    var automaticMalIds = managedOwners.SelectMany(s => s.MalIds ?? new HashSet<int>()).ToHashSet();
+                    _cache.Set("snapshot", new Snapshot(raw, autoRaw, entries, automaticAniListIds, automaticMalIds, admitted));
                 }
             }
+        }
+
+        // AniList may not declare a final episode count for an ongoing season.
+        // The supplied schedule is evidence for existing episodes, not a final count.
+        private static bool AcceptUnknownEpisodeCount(AniListAiringSchedule schedule, Episode[] episodes, DateTime now)
+        {
+            if (schedule.EpisodeCount.HasValue || schedule.Status != "RELEASING" ||
+                schedule.FetchedAtUtc.Kind != DateTimeKind.Utc || schedule.Dates == null ||
+                schedule.Dates.Count > episodes.Length ||
+                schedule.Dates.Any(d => d.Value.Kind != DateTimeKind.Utc) ||
+                !schedule.Dates.Keys.OrderBy(n => n).SequenceEqual(Enumerable.Range(1, schedule.Dates.Count)))
+            {
+                return false;
+            }
+
+            // Automatic single-season structural and ownership checks have already
+            // established a unique 1:1 episode numbering. Corroborate it with
+            // two distinct historical UTC days and reject any conflicting anchor.
+            var localDates = episodes.ToDictionary(e => e.EpisodeNumber, e => e.AirDateUtc);
+            var historical = schedule.Dates.Where(d => now - d.Value >= TimeSpan.FromDays(14) &&
+                localDates[d.Key].HasValue).ToArray();
+            return historical.Select(d => d.Value.Date).Distinct().Count() >= 2 &&
+                historical.All(d => localDates[d.Key].Value.Kind == DateTimeKind.Utc &&
+                    localDates[d.Key].Value.Date == d.Value.Date);
         }
 
         private void AddComplexEntries(Series owner, Dictionary<(int TvdbId, int Season, int EpisodeNumber), Entry> entries)
@@ -372,9 +483,16 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 var identity = ComplexAnimeAiringMapping.Identity(owner);
                 var episodes = _episodes.GetEpisodeBySeries(owner.Id);
                 var schedules = owner.AniListIds.OrderBy(id => id).Select(id => _client.GetSchedule(id)).ToArray();
-                var mappings = ComplexAnimeAiringMapping.Match(owner, episodes, schedules, DateTime.UtcNow);
-                if (mappings.Count == 0 || identity != ComplexAnimeAiringMapping.Identity(owner))
+                var mappings = ComplexAnimeAiringMapping.Match(owner, episodes, schedules, DateTime.UtcNow, out var rejection);
+                if (mappings.Count == 0)
                 {
+                    _logger.Debug("Complex AniList mapping rejected for TVDB {0}: {1}", owner.TvdbId, rejection);
+                    return;
+                }
+
+                if (identity != ComplexAnimeAiringMapping.Identity(owner))
+                {
+                    _logger.Debug("Complex AniList mapping rejected for TVDB {0}: IDENTITY_CHANGED", owner.TvdbId);
                     return;
                 }
 
@@ -408,6 +526,15 @@ namespace NzbDrone.Core.MetadataSource.AniList
             }
         }
 
+        public IReadOnlySet<int> GetAutomaticAdmittedTvdbIds()
+        {
+            var snapshot = _cache.Find("snapshot");
+            return _config.EnableAnimeAiringIntegration && snapshot != null &&
+                snapshot.Configuration == (_config.ReviewedAnimeAiringMappings ?? string.Empty) &&
+                snapshot.AutomaticScope == "*" && _config.AutomaticAnimeAiringTvdbIds == "*"
+                ? snapshot.AutomaticAdmittedTvdbIds : new HashSet<int>();
+        }
+
         public EffectiveAnimeAiringDate Resolve(Series series, Episode episode)
         {
             if (!_config.EnableAnimeAiringIntegration || series.SeriesType != SeriesTypes.Anime || episode.SeasonNumber <= 0)
@@ -434,7 +561,11 @@ namespace NzbDrone.Core.MetadataSource.AniList
             if (mapping == null)
             {
                 // Reviewed ranges always override automatic selection for the entire series.
-                if (!automatic.Contains(series.TvdbId) || mappings.Any(r => r.TvdbId == series.TvdbId))
+                var automaticallyAdmitted = automatic.Contains(AllAutomaticSeries) &&
+                    snapshot?.Configuration == raw && snapshot.AutomaticScope == autoRaw &&
+                    snapshot.AutomaticAdmittedTvdbIds.Contains(series.TvdbId);
+                if ((!automatic.Contains(series.TvdbId) && !automaticallyAdmitted) ||
+                    mappings.Any(r => r.TvdbId == series.TvdbId))
                 {
                     return default;
                 }

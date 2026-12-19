@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - develop
+      - integration/snx-v5
     paths-ignore:
       - "src/NzbDrone.Core/Localization/Core/**"
       - "src/Sonarr.Api.*/openapi.json"

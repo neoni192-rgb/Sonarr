@@ -27,7 +27,7 @@ public class MetadataSourceSettingsController : SettingsController<MetadataSourc
         // Omitted fields from legacy metadata-language clients remain unchanged.
         SharedValidator.RuleFor(c => c.AutomaticAnimeAiringTvdbIds)
                        .Must(BeValidAutomaticScope)
-                       .WithMessage("Use up to 100 unique positive TVDB series IDs separated by semicolons.");
+                       .WithMessage("Use * for automatic library discovery, or up to 100 unique positive TVDB series IDs separated by semicolons.");
 
         SharedValidator.RuleFor(c => c.ReviewedAnimeAiringMappings)
                        .Must(BeValidReviewedMappings)
