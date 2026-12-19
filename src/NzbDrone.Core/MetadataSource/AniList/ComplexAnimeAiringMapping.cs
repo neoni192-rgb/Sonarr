@@ -34,11 +34,18 @@ namespace NzbDrone.Core.MetadataSource.AniList
 
         internal static IReadOnlyList<ReviewedAiringMapping> Match(Series series, IReadOnlyCollection<Episode> episodes, IReadOnlyCollection<AniListAiringSchedule> schedules, DateTime now)
         {
+            return Match(series, episodes, schedules, now, out _);
+        }
+
+        internal static IReadOnlyList<ReviewedAiringMapping> Match(Series series, IReadOnlyCollection<Episode> episodes, IReadOnlyCollection<AniListAiringSchedule> schedules, DateTime now, out string rejection)
+        {
+            rejection = null;
             var empty = Array.Empty<ReviewedAiringMapping>();
             if (!IsEligible(series) || schedules.Count != series.AniListIds.Count ||
                 !series.AniListIds.SetEquals(schedules.Select(s => s.Id)) ||
                 !series.MalIds.SetEquals(schedules.Select(s => s.MalId ?? 0)))
             {
+                rejection = "SOURCE_IDENTITY_MISMATCH";
                 return empty;
             }
 
@@ -48,6 +55,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 regular.Select(e => e.Id).Distinct().Count() != regular.Length ||
                 regular.Select(e => e.TvdbId).Distinct().Count() != regular.Length)
             {
+                rejection = "INVALID_EPISODE_IDENTITY";
                 return empty;
             }
 
@@ -55,15 +63,35 @@ namespace NzbDrone.Core.MetadataSource.AniList
             if (!series.Seasons.Where(s => s.SeasonNumber > 0).Select(s => s.SeasonNumber).OrderBy(n => n).SequenceEqual(seasons.Keys.OrderBy(n => n)) ||
                 seasons.Values.Any(es => !es.Select(e => e.EpisodeNumber).SequenceEqual(Enumerable.Range(1, es.Length))))
             {
+                rejection = "INVALID_SEASON_LAYOUT";
                 return empty;
             }
 
-            if (schedules.Any(s => s.EpisodeCount is null or <= 0 or > MaxEpisodes ||
-                    s.Format is not ("TV" or "TV_SHORT" or "MOVIE") || s.Status is not ("RELEASING" or "FINISHED") ||
-                    s.FetchedAtUtc.Kind != DateTimeKind.Utc || s.FetchedAtUtc > now || s.FetchedAtUtc.AddHours(2) <= now ||
-                    s.Dates == null || s.Dates.Any(d => d.Key <= 0 || d.Key > s.EpisodeCount.Value || d.Value.Kind != DateTimeKind.Utc)))
+            foreach (var schedule in schedules)
             {
-                return empty;
+                if (schedule.EpisodeCount is null or <= 0 or > MaxEpisodes)
+                {
+                    rejection = $"INVALID_SOURCE_COUNT AniList={schedule.Id}";
+                    return empty;
+                }
+
+                if (schedule.Format is not ("TV" or "TV_SHORT" or "MOVIE") || schedule.Status is not ("RELEASING" or "FINISHED"))
+                {
+                    rejection = $"UNSUPPORTED_SOURCE AniList={schedule.Id} format={schedule.Format} status={schedule.Status}";
+                    return empty;
+                }
+
+                if (schedule.FetchedAtUtc.Kind != DateTimeKind.Utc || schedule.FetchedAtUtc > now || schedule.FetchedAtUtc.AddHours(2) <= now)
+                {
+                    rejection = $"STALE_SOURCE AniList={schedule.Id}";
+                    return empty;
+                }
+
+                if (schedule.Dates == null || schedule.Dates.Any(d => d.Key <= 0 || d.Key > schedule.EpisodeCount.Value || d.Value.Kind != DateTimeKind.Utc))
+                {
+                    rejection = $"INVALID_SOURCE_DATES AniList={schedule.Id}";
+                    return empty;
+                }
             }
 
             // The native series crosswalk can include a confirmed theatrical movie.
@@ -71,6 +99,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
             var television = schedules.Where(s => s.Format is "TV" or "TV_SHORT").ToArray();
             if (television.Length == 0 || television.Sum(s => s.EpisodeCount.Value) > regular.Length)
             {
+                rejection = $"INCOMPATIBLE_EPISODE_COUNTS source={television.Sum(s => s.EpisodeCount.Value)} tvdb={regular.Length}";
                 return empty;
             }
 
@@ -82,11 +111,14 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 var historical = schedule.Dates.Where(d => now - d.Value >= HistoricalAge).ToArray();
                 if (historical.Select(d => d.Value.Date).Distinct().Count() < 2)
                 {
+                    rejection = $"INSUFFICIENT_SOURCE_HISTORY AniList={schedule.Id}";
                     return empty;
                 }
 
                 ReviewedAiringMapping match = null;
                 Episode[] matchedEpisodes = null;
+                var bestMatchingDays = -1;
+                string conflictDetail = null;
                 foreach (var season in seasons)
                 {
                     for (var offset = 0; offset <= season.Value.Length - count; offset++)
@@ -94,15 +126,31 @@ namespace NzbDrone.Core.MetadataSource.AniList
                         // Require two distinct historical UTC broadcast days and reject
                         // any known contradictory historical day within the candidate.
                         var anchors = historical.Where(d => season.Value[offset + d.Key - 1].AirDateUtc.HasValue).ToArray();
-                        if (anchors.Select(d => d.Value.Date).Distinct().Count() < 2 ||
-                            anchors.Any(d => season.Value[offset + d.Key - 1].AirDateUtc.Value.Kind != DateTimeKind.Utc ||
-                                season.Value[offset + d.Key - 1].AirDateUtc.Value.Date != d.Value.Date))
+                        if (anchors.Select(d => d.Value.Date).Distinct().Count() < 2)
                         {
+                            continue;
+                        }
+
+                        var conflicts = anchors.Where(d => season.Value[offset + d.Key - 1].AirDateUtc.Value.Kind != DateTimeKind.Utc ||
+                            season.Value[offset + d.Key - 1].AirDateUtc.Value.Date != d.Value.Date).ToArray();
+                        if (conflicts.Length > 0)
+                        {
+                            // Diagnostic only: never accept the closest conflicting range.
+                            var matchingDays = anchors.Except(conflicts).Select(d => d.Value.Date).Distinct().Count();
+                            if (matchingDays > bestMatchingDays)
+                            {
+                                bestMatchingDays = matchingDays;
+                                var conflict = conflicts[0];
+                                var local = season.Value[offset + conflict.Key - 1];
+                                conflictDetail = $"candidate=S{season.Key}E{offset + 1} agreeingDays={matchingDays} conflicting={conflicts.Length} first=S{local.SeasonNumber}E{local.EpisodeNumber} tvdb={local.AirDateUtc:O} tvdbKind={local.AirDateUtc.Value.Kind} source={conflict.Value:O}";
+                            }
+
                             continue;
                         }
 
                         if (match != null)
                         {
+                            rejection = $"AMBIGUOUS_HISTORICAL_RANGE AniList={schedule.Id}";
                             return empty;
                         }
 
@@ -111,8 +159,17 @@ namespace NzbDrone.Core.MetadataSource.AniList
                     }
                 }
 
-                if (match == null || matchedEpisodes.Any(e => !covered.Add(e.Id)))
+                if (match == null)
                 {
+                    rejection = conflictDetail == null
+                        ? $"INSUFFICIENT_TVDB_HISTORY AniList={schedule.Id}"
+                        : $"HISTORICAL_DATE_CONFLICT AniList={schedule.Id} {conflictDetail}";
+                    return empty;
+                }
+
+                if (matchedEpisodes.Any(e => !covered.Add(e.Id)))
+                {
+                    rejection = $"OVERLAPPING_RANGES AniList={schedule.Id}";
                     return empty;
                 }
 
@@ -140,6 +197,8 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 }
             }
 
+            var firstUncovered = uncovered[0];
+            rejection = $"UNCOVERED_EPISODES count={uncovered.Length} first=S{firstUncovered.SeasonNumber}E{firstUncovered.EpisodeNumber} tvdb={firstUncovered.AirDateUtc:O} textDatePresent={!string.IsNullOrWhiteSpace(firstUncovered.AirDate)}";
             return empty;
         }
     }

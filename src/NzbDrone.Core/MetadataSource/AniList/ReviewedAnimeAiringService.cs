@@ -353,6 +353,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
                         s.MalIds?.Overlaps(owner.MalIds) == true) != 1 ||
                     mappings.Any(m => owner.AniListIds.Contains(m.AniListId) || owner.MalIds.Contains(m.MalId)))
                 {
+                    _logger.Debug("Complex AniList mapping rejected for TVDB {0}: SOURCE_OWNERSHIP_CONFLICT", owner.TvdbId);
                     continue;
                 }
 
@@ -482,9 +483,16 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 var identity = ComplexAnimeAiringMapping.Identity(owner);
                 var episodes = _episodes.GetEpisodeBySeries(owner.Id);
                 var schedules = owner.AniListIds.OrderBy(id => id).Select(id => _client.GetSchedule(id)).ToArray();
-                var mappings = ComplexAnimeAiringMapping.Match(owner, episodes, schedules, DateTime.UtcNow);
-                if (mappings.Count == 0 || identity != ComplexAnimeAiringMapping.Identity(owner))
+                var mappings = ComplexAnimeAiringMapping.Match(owner, episodes, schedules, DateTime.UtcNow, out var rejection);
+                if (mappings.Count == 0)
                 {
+                    _logger.Debug("Complex AniList mapping rejected for TVDB {0}: {1}", owner.TvdbId, rejection);
+                    return;
+                }
+
+                if (identity != ComplexAnimeAiringMapping.Identity(owner))
+                {
+                    _logger.Debug("Complex AniList mapping rejected for TVDB {0}: IDENTITY_CHANGED", owner.TvdbId);
                     return;
                 }
 

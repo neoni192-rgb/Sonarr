@@ -616,8 +616,7 @@ namespace NzbDrone.Core.Test.MetadataSource
             };
             _series.Setup(x => x.GetAllSeries()).Returns(new List<Series> { _owner, other });
             _episodes.Setup(x => x.GetEpisodeBySeries(11)).Returns(new List<Episode> { otherEpisode });
-            _client.Setup(x => x.GetSchedule(50)).Returns(new AniListAiringSchedule(50, 60, 1, "RELEASING",
-                new Dictionary<int, DateTime> { [1] = DateTime.UtcNow.AddDays(-1) }) { Format = "TV" });
+            _client.Setup(x => x.GetSchedule(50)).Returns(new AniListAiringSchedule(50, 60, 1, "RELEASING", new Dictionary<int, DateTime> { [1] = DateTime.UtcNow.AddDays(-1) }) { Format = "TV" });
             _service.Execute(new RefreshAnimeAiringCommand());
             _service.GetAutomaticAdmittedTvdbIds().Should().BeEquivalentTo(new[] { 20, 21 });
 
