@@ -299,6 +299,102 @@ namespace NzbDrone.Core.Test.MetadataSource
         }
 
         [Test]
+        public void automatic_unknown_count_accepts_corroborated_partial_schedule_without_inventing_dates()
+        {
+            var episodes = GivenUnknownCountSeries(out var dates);
+            _client.Setup(x => x.GetSchedule(40)).Returns(new AniListAiringSchedule(40, 30, null, "RELEASING", dates) { Format = "TV" });
+
+            _service.Execute(new RefreshAnimeAiringCommand());
+
+            _service.Resolve(_owner, episodes[0]).Date.Should().Be(dates[1]);
+            var confirmed = _service.Resolve(_owner, episodes[2]);
+            confirmed.Managed.Should().BeTrue();
+            confirmed.Date.Should().Be(dates[3]);
+            episodes[2].AirDateUtc.Should().BeNull();
+            var unknown = _service.Resolve(_owner, episodes[3]);
+            unknown.Managed.Should().BeTrue();
+            unknown.Date.Should().BeNull();
+            episodes[3].AirDateUtc.Should().BeNull();
+        }
+
+        [TestCase("one_anchor")]
+        [TestCase("contradiction")]
+        [TestCase("same_day_anchors")]
+        [TestCase("non_utc")]
+        [TestCase("out_of_range")]
+        [TestCase("gap")]
+        [TestCase("finished")]
+        [TestCase("reviewed")]
+        public void unknown_count_rejects_insufficient_or_incompatible_evidence(string scenario)
+        {
+            var episodes = GivenUnknownCountSeries(out var dates);
+            var status = "RELEASING";
+            switch (scenario)
+            {
+                case "one_anchor":
+                    episodes[1].AirDateUtc = null;
+                    break;
+                case "contradiction":
+                    episodes[1].AirDateUtc = dates[2].AddDays(1);
+                    break;
+                case "same_day_anchors":
+                    dates[2] = dates[1].AddMinutes(30);
+                    episodes[1].AirDateUtc = dates[2];
+                    break;
+                case "non_utc":
+                    dates[3] = DateTime.SpecifyKind(dates[3], DateTimeKind.Unspecified);
+                    break;
+                case "out_of_range":
+                    dates[4] = dates[3].AddDays(7);
+                    dates[5] = dates[4].AddDays(7);
+                    break;
+                case "gap":
+                    dates.Remove(2);
+                    break;
+                case "finished":
+                    status = "FINISHED";
+                    break;
+                case "reviewed":
+                    _config.SetupGet(x => x.ReviewedAnimeAiringMappings).Returns("20:1:1:4:40:30");
+                    break;
+            }
+
+            _client.Setup(x => x.GetSchedule(40)).Returns(new AniListAiringSchedule(40, 30, null, status, dates) { Format = "TV" });
+
+            _service.Execute(new RefreshAnimeAiringCommand());
+
+            foreach (var episode in episodes)
+            {
+                var result = _service.Resolve(_owner, episode);
+                result.Managed.Should().BeTrue();
+                result.Date.Should().BeNull();
+            }
+        }
+
+        private List<Episode> GivenUnknownCountSeries(out Dictionary<int, DateTime> dates)
+        {
+            GivenAutomaticSeries();
+            var now = DateTime.UtcNow.Date.AddHours(14);
+            dates = new Dictionary<int, DateTime>
+            {
+                [1] = now.AddDays(-35),
+                [2] = now.AddDays(-28),
+                [3] = now.AddDays(7)
+            };
+
+            _episode.AirDateUtc = dates[1].AddMinutes(5);
+            var episodes = new List<Episode>
+            {
+                _episode,
+                new() { Id = 101, SeriesId = 10, TvdbId = 202, SeasonNumber = 1, EpisodeNumber = 2, AirDateUtc = dates[2] },
+                new() { Id = 102, SeriesId = 10, TvdbId = 203, SeasonNumber = 1, EpisodeNumber = 3 },
+                new() { Id = 103, SeriesId = 10, TvdbId = 204, SeasonNumber = 1, EpisodeNumber = 4 }
+            };
+            _episodes.Setup(x => x.GetEpisodeBySeries(10)).Returns(episodes);
+            return episodes;
+        }
+
+        [Test]
         public void automatic_multiple_seasons_and_id_conflicts_never_guess()
         {
             GivenAutomaticSeries();

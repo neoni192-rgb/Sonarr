@@ -332,10 +332,13 @@ namespace NzbDrone.Core.MetadataSource.AniList
                 try
                 {
                     var schedule = _client.GetSchedule(mapping.AniListId);
+                    var now = DateTime.UtcNow;
                     var expires = schedule.FetchedAtUtc.AddHours(2);
-                    if (schedule.Id != mapping.AniListId || schedule.MalId != mapping.MalId || schedule.EpisodeCount != count ||
-                        schedule.Status is not ("RELEASING" or "FINISHED") || expires <= DateTime.UtcNow || schedule.FetchedAtUtc > DateTime.UtcNow ||
-                        schedule.Format is not ("TV" or "TV_SHORT"))
+                    if (schedule.Id != mapping.AniListId || schedule.MalId != mapping.MalId ||
+                        schedule.Status is not ("RELEASING" or "FINISHED") || expires <= now || schedule.FetchedAtUtc > now ||
+                        schedule.Format is not ("TV" or "TV_SHORT") ||
+                        (schedule.EpisodeCount != count &&
+                            !(candidate.Automatic && AcceptUnknownEpisodeCount(schedule, episodes, now))))
                     {
                         continue;
                     }
@@ -363,6 +366,30 @@ namespace NzbDrone.Core.MetadataSource.AniList
                     _cache.Set("snapshot", new Snapshot(raw, autoRaw, entries, automaticAniListIds, automaticMalIds));
                 }
             }
+        }
+
+        // AniList may not declare a final episode count for an ongoing season.
+        // The supplied schedule is evidence for existing episodes, not a final count.
+        private static bool AcceptUnknownEpisodeCount(AniListAiringSchedule schedule, Episode[] episodes, DateTime now)
+        {
+            if (schedule.EpisodeCount.HasValue || schedule.Status != "RELEASING" ||
+                schedule.FetchedAtUtc.Kind != DateTimeKind.Utc || schedule.Dates == null ||
+                schedule.Dates.Count > episodes.Length ||
+                schedule.Dates.Any(d => d.Value.Kind != DateTimeKind.Utc) ||
+                !schedule.Dates.Keys.OrderBy(n => n).SequenceEqual(Enumerable.Range(1, schedule.Dates.Count)))
+            {
+                return false;
+            }
+
+            // Automatic single-season structural and ownership checks have already
+            // established a unique 1:1 episode numbering. Corroborate it with
+            // two distinct historical UTC days and reject any conflicting anchor.
+            var localDates = episodes.ToDictionary(e => e.EpisodeNumber, e => e.AirDateUtc);
+            var historical = schedule.Dates.Where(d => now - d.Value >= TimeSpan.FromDays(14) &&
+                localDates[d.Key].HasValue).ToArray();
+            return historical.Select(d => d.Value.Date).Distinct().Count() >= 2 &&
+                historical.All(d => localDates[d.Key].Value.Kind == DateTimeKind.Utc &&
+                    localDates[d.Key].Value.Date == d.Value.Date);
         }
 
         private void AddComplexEntries(Series owner, Dictionary<(int TvdbId, int Season, int EpisodeNumber), Entry> entries)
