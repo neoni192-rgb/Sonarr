@@ -42,6 +42,7 @@ namespace NzbDrone.Core.MetadataSource.AniList
         IHandle<ConfigSavedEvent>
     {
         private const int MaxMappings = 100;
+
         // Zero is an internal marker only; it cannot be entered as a TVDB ID.
         internal const int AllAutomaticSeries = 0;
         private static readonly object RefreshLock = new();
