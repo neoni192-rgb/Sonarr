@@ -194,6 +194,16 @@ namespace NzbDrone.Core.MetadataSource.AniList
             }
 
             var tvdbIds = mappings.Select(m => m.TvdbId).Concat(automatic).ToHashSet();
+            if (tvdbIds.Remove(ReviewedAnimeAiringService.AllAutomaticSeries))
+            {
+                tvdbIds.UnionWith(_resolver.GetAutomaticAdmittedTvdbIds());
+            }
+
+            if (tvdbIds.Count == 0)
+            {
+                return new Dictionary<int, Series>();
+            }
+
             return _series.GetAllSeries().Where(s => s.SeriesType == SeriesTypes.Anime &&
                 tvdbIds.Contains(s.TvdbId)).ToDictionary(s => s.Id);
         }

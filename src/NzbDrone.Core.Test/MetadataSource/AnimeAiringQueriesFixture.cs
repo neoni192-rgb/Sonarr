@@ -128,6 +128,22 @@ namespace NzbDrone.Core.Test.MetadataSource
         }
 
         [Test]
+        public void library_wide_scope_projects_only_admitted_series()
+        {
+            _config.SetupGet(c => c.ReviewedAnimeAiringMappings).Returns(string.Empty);
+            _config.SetupGet(c => c.AutomaticAnimeAiringTvdbIds).Returns("*");
+            _resolver.Setup(r => r.GetAutomaticAdmittedTvdbIds()).Returns(new HashSet<int>());
+            _subject.Calendar(_now.AddDays(-2), _now.AddDays(1), false, false).Select(e => e.Id).Should().Equal(103, 102);
+            _series.Verify(s => s.GetAllSeries(), Times.Never);
+
+            _resolver.Setup(r => r.GetAutomaticAdmittedTvdbIds()).Returns(new HashSet<int> { 20 });
+            _subject.Calendar(_now.AddDays(-2), _now.AddDays(1), false, false).Select(e => e.Id).Should().Equal(101, 103);
+            var paging = new PagingSpec<Episode>();
+            _subject.Wanted(paging, false);
+            _episodes.Verify(e => e.EpisodesWithoutFilesUsingAiringDates(paging, false, null, It.IsAny<IReadOnlyDictionary<int, DateTime?>>()), Times.Once);
+        }
+
+        [Test]
         public void recovery_candidates_use_only_scoped_eligible_episodes()
         {
             _config.SetupGet(c => c.EnableAnimeAiringRecoverySearch).Returns(true);
